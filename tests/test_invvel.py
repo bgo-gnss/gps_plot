@@ -1,0 +1,188 @@
+"""gpsplot invvel: the inverse-velocity trial (record + figure), on synthetic data."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from gps_plot import invvel
+from gps_plot.cli import find_command
+
+AZ = 292.0
+T0 = np.datetime64("2026-06-01T12:00:00")
+
+
+def _series(kind: str, *, step_only: bool = False, t_end: float = 178.0):
+    """Creep along AZ: 0.5 mm/d, then 1/v falling to zero on day 180 (or a
+    jump to 2.5 mm/d on day 150 with ``step_only``). mm, with 0.5 mm noise."""
+    step = {"daily": 1.0, "8h": 1 / 3, "rtk": 1 / 24}[kind]
+    t = np.arange(0.0, t_end + step / 2, step)
+    if step_only:
+        d = np.where(t < 150, 0.05 * t, 7.5 + 2.5 * (t - 150))
+    else:
+        d = np.where(
+            t < 120, 0.5 * t, 60.0 - 30.0 * np.log(np.maximum(180 - t, 1e-9) / 60.0)
+        )
+    rng = np.random.default_rng(3)
+    a = np.radians(AZ)
+    neu = np.outer(d, [np.cos(a), np.sin(a), 0.0]) + rng.normal(0, 0.5, (t.size, 3))
+    times = T0 + np.round(t * 86400).astype("timedelta64[s]")
+    return times, neu, np.full_like(neu, 0.5)
+
+
+class _Config:
+    """Stands in for gps_parser.ConfigParser: no deployed config."""
+
+    config_path = None
+
+    def getPostProcessDir(self, option: str) -> Any:  # noqa: N802
+        raise KeyError(option)
+
+
+def _args(tmp_path: Path, *extra: str):
+    parser = invvel.build_parser()
+    return parser, parser.parse_args(
+        ["SVIN-SKFC", "--direction", str(AZ), "--out", str(tmp_path), *extra]
+    )
+
+
+def test_registered() -> None:
+    cmd = find_command("invvel")
+    assert cmd is not None and cmd.target == "gps_plot.cli.invvel:run"
+
+
+def test_pair_direction_from_table_and_command_line() -> None:
+    table = {"SVIN-SKFC": {"motion": 292, "slope": (307, 23)}}
+    assert invvel.pair_direction("svin-skfc", table, None) == (
+        292.0,
+        "station_areas.yaml directions: motion",
+    )
+    assert invvel.pair_direction("SVIN-SKFC", table, 10.0) == (10.0, "command line")
+    with pytest.raises(ValueError, match="give --direction"):
+        invvel.pair_direction("SVIE-SKFC", table, None)
+
+
+def test_slope_direction_azimuth_and_dip() -> None:
+    table = {"SVIN-SKFC": {"motion": 292, "slope": [307, 23]}}
+    assert invvel.slope_direction("svin-skfc", table) == (
+        307.0, 23.0, "station_areas.yaml directions: slope",
+    )  # fmt: skip
+    with pytest.raises(ValueError, match="directions: slope"):
+        invvel.slope_direction("SVIE-SKFC", table)
+
+
+@pytest.mark.parametrize("kind", ["daily", "8h", "rtk"])
+def test_accelerating_creep_gives_a_usable_forecast(
+    kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake(pair, k, start, end, config, frame=None):
+        seen.update(pair=pair, kind=k, start=start, end=end)
+        return _series(k)
+
+    monkeypatch.setattr(invvel, "load", fake)
+    parser, args = _args(tmp_path, "--kind", kind, "--save", "pdf,png")
+    assert invvel.run(args, parser, _Config()) == 0
+    assert seen["kind"] == kind
+    assert seen["end"] - seen["start"] == dt.timedelta(days=invvel.KINDS[kind][1])
+
+    stem = tmp_path / f"SVIN_SKFC-invvel-{kind}"
+    doc = json.loads(stem.with_suffix(".json").read_text())
+    assert doc["pair"] == "SVIN-SKFC" and doc["kind"] == kind
+    assert doc["direction"] == {
+        "azimuth": AZ, "plunge": None, "source": "command line"
+    }  # fmt: skip
+    latest = doc["latest"]
+    assert latest["valid"] is True and latest["flags"] == []
+    # failure on day 180 after T0 = 2026-11-28 12:00
+    tof = np.datetime64(latest["tof_mean"])
+    truth = T0 + np.timedelta64(180, "D")
+    assert abs((tof - truth) / np.timedelta64(1, "D")) < 2.5
+    # the failure window holds the true time, give or take a day (the lag
+    # correction leaves the forecast slightly early, the safe side)
+    day = np.timedelta64(1, "D")
+    low, high = (np.datetime64(latest[k]) for k in ("window_low", "window_high"))
+    assert low - day < truth < high + day
+    assert doc["history"][-1]["time"] == latest["time"]
+    for suffix in (".pdf", ".png"):
+        assert stem.with_suffix(suffix).stat().st_size > 5000
+    out = capsys.readouterr().out
+    assert "failure forecast" in out and "velocity [mm/day]" in out
+
+
+def test_velocity_step_is_not_a_forecast(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    monkeypatch.setattr(
+        invvel, "load", lambda *a, **k: _series("daily", step_only=True)
+    )
+    parser, args = _args(tmp_path)
+    assert invvel.run(args, parser, _Config()) == 0
+    doc = json.loads((tmp_path / "SVIN_SKFC-invvel-daily.json").read_text())
+    assert doc["latest"]["valid"] is False and doc["latest"]["flags"]
+    assert all(row["flags"] for row in doc["history"])
+    assert "failure forecast" not in capsys.readouterr().out
+
+
+def test_steady_creep_says_no_onset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    times, neu, sig = _series("daily")
+    monkeypatch.setattr(
+        invvel, "load", lambda *a, **k: (times[:100], neu[:100], sig[:100])
+    )
+    parser, args = _args(tmp_path, "--preset", "daily-long")
+    assert invvel.run(args, parser, _Config()) == 0
+    # a non-default window set is in the file name
+    doc = json.loads((tmp_path / "SVIN_SKFC-invvel-daily-daily-long.json").read_text())
+    assert doc["latest"]["flags"] == ["no_onset"] and doc["latest"]["onset"] is None
+    assert "no onset of acceleration" in capsys.readouterr().out
+
+
+def test_onset_by_hand_is_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(invvel, "load", lambda *a, **k: _series("daily"))
+    parser, args = _args(tmp_path, "--onset", "20261108-12:00")
+    assert invvel.run(args, parser, _Config()) == 0
+    doc = json.loads((tmp_path / "SVIN_SKFC-invvel-daily.json").read_text())
+    assert doc["onset_by_hand"] is True
+    assert doc["latest"]["onset"] == "2026-11-08T12:00:00"
+    assert doc["latest"]["declared"] is None
+
+
+def test_a_failing_pair_does_not_stop_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    def fake(pair, *a, **k):
+        if pair == "AAAA-BBBB":
+            raise ValueError("no data for station")
+        return _series("daily")
+
+    monkeypatch.setattr(invvel, "load", fake)
+    parser = invvel.build_parser()
+    args = parser.parse_args(
+        ["AAAA-BBBB", "SVIN-SKFC", "--direction", "292", "--out", str(tmp_path)]
+    )
+    assert invvel.run(args, parser, _Config()) == 1
+    assert "AAAA-BBBB: no data" in capsys.readouterr().err
+    assert (tmp_path / "SVIN_SKFC-invvel-daily.json").is_file()
+
+
+def test_the_plot_tree_and_mnt_data_are_refused(tmp_path: Path) -> None:
+    class WithTree(_Config):
+        def getPostProcessDir(self, option: str) -> Any:  # noqa: N802
+            return str(tmp_path / "plots")
+
+    with pytest.raises(ValueError, match="inside the plot tree"):
+        invvel.out_dir(str(tmp_path / "plots" / "locations" / "x"), WithTree())
+    with pytest.raises(ValueError, match="/mnt_data"):
+        invvel.out_dir("/mnt_data/somewhere", _Config())
+    assert invvel.out_dir(str(tmp_path / "trial"), WithTree()).is_dir()
+    assert not (tmp_path / "plots").exists()

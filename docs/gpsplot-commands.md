@@ -129,6 +129,54 @@ Planned: seismic panels (on ice) — the staged plan and BGÓ's
 decisions are in the design doc. Every step is gated by
 `bin/check_cli_variants.py` (byte-identical PNGs vs a `main` export).
 
+## Inverse velocity (`gpsplot invvel`, trial, 2026-11-12)
+
+A failure-time forecast for a creeping slope from the inverse of its
+velocity (Fukuzono 1985), in the prospective form of Leinauer et al. 2023
+(doi:10.1038/s43247-023-00909-z). The math is `gps_analysis.inverse_velocity`
+(its module docstring has the chain); `invvel.py` reads our data and writes
+the result. **A trial on the laptop: nothing goes to the plot tree, nothing
+is scheduled.**
+
+```
+gpsplot invvel SVIN-SKFC SVIE-SKFC --area svinafellsheidi
+gpsplot invvel SVIN-SKFC --kind rtk --area svinafellsheidi --save pdf,png
+```
+
+- Pair = rover − reference, the rover on the slide and the reference on
+  stable ground (SVIN-SVIE is two stations on the same slide: a
+  differential series, not a forecast input).
+- The displacement is the projection on the pair's `directions:` `motion`
+  azimuth of station_areas.yaml (`--area` picks the area; `--direction AZ`
+  overrides; `--plunge DEG` projects in 3-D).
+- `--kind` and its window set (`--preset` overrides):
+
+  | kind | data | mean over | regressions over |
+  |---|---|---|---|
+  | `daily` | 24 h cleaned plate series | 3 d | 2, 4, 6, 8, 10 d |
+  | `8h` | 8 h sessions (itrf2020 only) | 3 d | 2, 4, 6, 8, 10 d |
+  | `rtk` | hourly medians of fixed RTK | 1 d | 1, 2, 3, 5, 7 d |
+  | (`daily-long`) | | 5 d | 2, 4, 7, 10, 15 d |
+  | (`rtk-fast`) | only above ~10 mm/day | 6 h | 6, 12, 24, 36, 48 h |
+
+- Output, in `--out` (default `~/gps-data/curation/inverse-velocity/out`;
+  a directory inside `fig_dir` or under `/mnt_data` is refused):
+  `A_B-invvel-<kind>[-<preset>].json` and the figure (`--save pdf`, default;
+  `pdf,png`): displacement, velocity per window with the 1/3/5 mm/day
+  levels and a ±3σ noise band, 1/v with the fitted lines, time to failure
+  with the failure window.
+- **Read the record's `valid`.** No forecast exists until an onset of
+  acceleration is found (`no_onset`). After that a row is flagged when 1/v
+  is not falling (`no_fit`), the failure time is already behind (`past`),
+  the time to failure grows instead of counting down (`rising`), the
+  windows disagree (`scattered`, `few_windows`), or the forecast has not yet
+  held for one smoothing window (`unconfirmed`). A step to a new constant
+  velocity is flagged, not forecast.
+- The failure times have the filter lag removed (`--no-lag-correction`
+  gives the paper's). `--onset YYYYMMDD` sets the onset by hand; the record
+  says so.
+- `--adhoc` is refused (it would write into the plot tree).
+
 ## Ad hoc figures (`--adhoc`, 2026-11-01)
 
 One-off figures for an area or event, kept out of the production tree

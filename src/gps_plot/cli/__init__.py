@@ -106,6 +106,11 @@ COMMANDS: tuple[Command, ...] = (
         "gps_plot.cli.polar:run",
     ),
     Command(
+        "invvel",
+        "inverse-velocity failure forecast of a baseline (trial; JSON + figure)",
+        "gps_plot.cli.invvel:run",
+    ),
+    Command(
         "map",
         "PyGMT maps: station, velocity (windowed fits), deformation, slip",
         "gps_plot.cli.map:run",
