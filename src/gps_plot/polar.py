@@ -2089,7 +2089,11 @@ def arrow_rates(pp: PairPlot) -> dict[str, Any]:
                         "neu_mm_per_day": neu(
                             tr.recent.north / YEAR_DAYS, tr.recent.east / YEAR_DAYS,
                             vt.recent[0] / YEAR_DAYS
-                            if vt is not None and vt.recent is not None else np.nan)}  # fmt: skip
+                            if vt is not None and vt.recent is not None else np.nan),
+                        # each component's own test in rtk-tie (BGÓ 2026-11-27)
+                        **component_rates(tr.recent, None if vt is None else vt.recent,
+                                          tr.recent_loo,
+                                          None if vt is None else vt.recent_loo)}  # fmt: skip
         if tr.since is not None:  # the average since the onset (black)
             out["since"] = {"window_days": float(np.max(pp.since)),
                             "end": end.isoformat(timespec="minutes"),
@@ -2101,7 +2105,9 @@ def arrow_rates(pp: PairPlot) -> dict[str, Any]:
                             "neu_mm_per_day": neu(
                                 tr.since.north / YEAR_DAYS, tr.since.east / YEAR_DAYS,
                                 vt.since[0] / YEAR_DAYS
-                                if vt is not None and vt.since is not None else np.nan)}  # fmt: skip
+                                if vt is not None and vt.since is not None else np.nan),
+                            **component_rates(tr.since,
+                                              None if vt is None else vt.since)}  # fmt: skip
     ov = pp.rtk
     if ov is not None and ov.rate is not None and np.size(ov.t):
         r = ov.rate
@@ -2117,6 +2123,36 @@ def arrow_rates(pp: PairPlot) -> dict[str, Any]:
                                 "speed": ov.since.speed,
                                 "neu_mm_per_day": neu(ov.since.north, ov.since.east,
                                                       ov.since.up)}  # fmt: skip
+    return out
+
+
+def component_rates(
+    hor: Any,
+    up: tuple[float, float] | None,
+    hor_loo: Any = None,
+    up_loo: tuple[float, float] | None = None,
+) -> dict[str, list[float | None]]:
+    """The rates file's per-component keys of one window [mm/d]:
+    ``neu_sigma_mm_per_day`` (1 σ of N/E/U) and, with the leave-one-out
+    rates (:attr:`gps_plot.track.Track.recent_loo`),
+    ``neu_loo_mm_per_day`` + ``neu_loo_sigma_mm_per_day``: the same window
+    less its newest day. ``rtk-tie --rates`` tests each panel's line on
+    these (:func:`gps_plot.rtk_tie.component_shown`) instead of the
+    arrow's horizontal speed (BGÓ 2026-11-27)."""
+
+    def mm_d(x: float | None) -> float | None:
+        return (
+            None if x is None or not np.isfinite(x) else round(float(x) / YEAR_DAYS, 4)
+        )
+
+    out = {"neu_sigma_mm_per_day": [mm_d(hor.sigma_north), mm_d(hor.sigma_east),
+                                    mm_d(up[1] if up is not None else None)]}  # fmt: skip
+    if hor_loo is not None:
+        out["neu_loo_mm_per_day"] = [mm_d(hor_loo.north), mm_d(hor_loo.east),
+                                     mm_d(up_loo[0] if up_loo is not None else None)]  # fmt: skip
+        out["neu_loo_sigma_mm_per_day"] = [
+            mm_d(hor_loo.sigma_north), mm_d(hor_loo.sigma_east),
+            mm_d(up_loo[1] if up_loo is not None else None)]  # fmt: skip
     return out
 
 

@@ -186,6 +186,8 @@ class Vertical:
     #: the status file's window rate (``status_days``, :mod:`gps_plot.track_status`)
     status: tuple[float, float] | None = None
     status_window: float = 0.0
+    #: :attr:`recent` with its newest day left out (:func:`holds`)
+    recent_loo: tuple[float, float] | None = None
 
     @property
     def end_count(self) -> int:
@@ -259,15 +261,24 @@ class Track:
     #: the dots coloured over the newest this many days only, older ones
     #: open black (``--track-colour-days``; 0: all coloured)
     colour_days: float = 0.0
+    #: :attr:`recent` with its newest day left out (:func:`holds`)
+    recent_loo: Rate | None = None
 
     @property
     def recent_shown(self) -> bool:
         """Its recent arrow drawn: always, or in recent mode only above
-        ``RECENT_SIGMA`` σ."""
+        ``RECENT_SIGMA`` σ, with its newest day and without it
+        (:func:`holds`)."""
         r = self.recent
         if r is None:
             return False
-        return not self.colour_recent or r.speed > RECENT_SIGMA * r.sigma_speed
+        if not self.colour_recent:
+            return True
+        lo = self.recent_loo
+        return holds(
+            (r.speed, r.sigma_speed),
+            None if lo is None else (_along(lo, r), lo.sigma_speed),
+        )
 
     @property
     def since_shown(self) -> bool:
@@ -284,7 +295,7 @@ class Track:
         vt = self.vertical
         if vt is None or vt.recent is None:
             return False
-        return not self.colour_recent or abs(vt.recent[0]) > RECENT_SIGMA * vt.recent[1]
+        return not self.colour_recent or holds(vt.recent, vt.recent_loo)
 
     @property
     def end_count(self) -> int:
@@ -488,6 +499,41 @@ def line_rate(
     if out is None:
         return None
     return Rate(out[0][0], out[1][0], out[0][1], out[1][1])
+
+
+def holds(rate: tuple[float, float], loo: tuple[float, float] | None) -> bool:
+    """Whether a rate ``(value, σ)`` stands above ``RECENT_SIGMA`` σ, and
+    with its newest day left out (``loo``, the same window less that day)
+    still does, the same way (BGÓ 2026-11-27: one day that SVIN and SVIE
+    shared, 23 Nov, +7 mm across, made SVIE's 14-day across rate 2.6 σ,
+    0.2 σ without it; the newest day has the most leverage on a line).
+    ``loo`` None (too few days without it): the rate's own test only."""
+    v, s = rate
+    if not abs(v) > RECENT_SIGMA * s:
+        return False
+    if loo is None:
+        return True
+    lv, ls = loo
+    return lv * v > 0 and abs(lv) > RECENT_SIGMA * ls
+
+
+def _along(rate: Rate, ref: Rate) -> float:
+    """``rate``'s speed along ``ref``'s direction [mm/yr] (negative when it
+    points back): the leave-one-out rate tested as the arrow drawn."""
+    s = ref.speed
+    if s <= 0:
+        return rate.speed
+    return (rate.north * ref.north + rate.east * ref.east) / s
+
+
+def without_newest(
+    t: FloatArray, r: FloatArray, a: float, floor: FloatArray
+) -> list[tuple[float, float]] | None:
+    """:func:`line_fit` over ``[a, newest]`` with the newest day left out
+    (to the one before it); None with too few days."""
+    if t.size < 2:
+        return None
+    return line_fit(t[:-1], r[:, :-1], a, float(t[-2]), floor)
 
 
 def recent_span(t: FloatArray, t_on: float, recent_days: float) -> float:
@@ -743,10 +789,15 @@ def station_track(
         wander_scale(t, resid, in_pre, (float(t[-1]) - t_on) * YEAR),
     )
     span = recent_span(t, t_on, recent_days)
+    k_recent = wander_scale(t, resid, in_pre, span)
     recent = scaled(
-        line_rate(t, r, float(t[-1]) - span / YEAR, float(t[-1]), rms),
-        wander_scale(t, resid, in_pre, span),
-    )  # fmt: skip
+        line_rate(t, r, float(t[-1]) - span / YEAR, float(t[-1]), rms), k_recent
+    )
+    loo = without_newest(t, r[:2], float(t[-1]) - span / YEAR, rms)
+    recent_loo = scaled(
+        None if loo is None else Rate(loo[0][0], loo[1][0], loo[0][1], loo[1][1]),
+        k_recent,
+    )
     status, status_span = None, 0.0
     if status_days is not None:
         status_span = recent_span(t, t_on, status_days)
@@ -760,6 +811,7 @@ def station_track(
         int((t >= t_on).sum()), before, (float(rms[0]), float(rms[1])),
         (float(zero_sigma[0]), float(zero_sigma[1])), n_near < 3,
         recent_window=span, status=status, status_window=status_span,
+        recent_loo=recent_loo,
     )  # fmt: skip
 
 
@@ -807,6 +859,8 @@ def vertical_track(
 
     status_span = (recent_span(t, t_on, status_days)
                    if status_days is not None else 0.0)  # fmt: skip
+    loo = without_newest(t, r, float(t[-1]) - span / YEAR, rms)
+    k_recent = float(wander_scale(t, resid, in_pre, span)[0])
     return Vertical(
         t[shown], r[0, shown], (t[shown] - t_on) * YEAR, float(rms[0]),
         zero_sigma, n_near < 3,
@@ -818,6 +872,7 @@ def vertical_track(
         (rate(float(t[-1]) - status_span / YEAR, status_span)
          if status_days is not None else None),
         status_span,
+        None if loo is None else (loo[0][0], loo[0][1] * k_recent),
     )  # fmt: skip
 
 

@@ -588,6 +588,12 @@ class RateWindow:
     #: the polar arrow's velocity N/E/U [mm/d] (BGÓ 2026-11-13): drawn as
     #: given through the data (only its level fitted); None: fitted here
     neu: tuple[float, float, float] | None = None
+    #: its 1 σ N/E/U [mm/d]; None (an RTK window, an old rates file): every
+    #: panel's line takes :attr:`shown` (:func:`component_shown`)
+    sigma: tuple[float, float, float] | None = None
+    #: the same window less its newest day, N/E/U and σ [mm/d] (None: no test)
+    loo: tuple[float, float, float] | None = None
+    loo_sigma: tuple[float, float, float] | None = None
 
 
 def read_rates(path: str | None) -> dict[str, dict[str, RateWindow]]:
@@ -611,11 +617,20 @@ def read_rates(path: str | None) -> dict[str, dict[str, RateWindow]]:
             start = (end - pd.Timedelta(days=days)).round("h")
             label = {"since": f"since {start:%d %b}",
                      "rtk_since": f"since {start:%d %b %H:%M}"}.get(k, "")  # fmt: skip
-            given = v.get("neu_mm_per_day")
-            vel = (tuple(float("nan") if x is None else float(x) for x in given)
-                   if given else None)  # fmt: skip
-            out[sta.upper()][k] = RateWindow(days, end, bool(v["shown"]), label, vel)  # type: ignore[arg-type]
+            out[sta.upper()][k] = RateWindow(
+                days, end, bool(v["shown"]), label, _neu(v.get("neu_mm_per_day")),
+                _neu(v.get("neu_sigma_mm_per_day")), _neu(v.get("neu_loo_mm_per_day")),
+                _neu(v.get("neu_loo_sigma_mm_per_day")),
+            )  # fmt: skip
     return out
+
+
+def _neu(given: Sequence[float | None] | None) -> tuple[float, float, float] | None:
+    """A rates file's N/E/U triple (None → nan); None without one."""
+    if not given:
+        return None
+    n, e, u = (float("nan") if x is None else float(x) for x in given)
+    return (n, e, u)
 
 
 def fit_line(
@@ -684,6 +699,46 @@ def rotated_velocity(neu: Sequence[float], azimuth: float | None) -> np.ndarray:
     return np.array([n * np.cos(a) + e * np.sin(a), -n * np.sin(a) + e * np.cos(a), u])
 
 
+def rotated_sigma(sigma: Sequence[float], azimuth: float | None) -> np.ndarray:
+    """N/E/U σ on the panels' axes (:func:`rotated_velocity`'s rotation; the
+    N–E correlation is not in the rates file, so taken as zero)."""
+    n, e, u = (float(x) for x in sigma)
+    if azimuth is None:
+        return np.array([n, e, u])
+    a = np.radians(azimuth)
+    return np.array([np.hypot(n * np.cos(a), e * np.sin(a)),
+                     np.hypot(n * np.sin(a), e * np.cos(a)), u])  # fmt: skip
+
+
+def component_shown(win: RateWindow, azimuth: float | None) -> list[bool]:
+    """Per panel (motion/N, across/E, Up) whether its line is drawn solid:
+    that component above ``track.RECENT_SIGMA`` σ, and with the window's
+    newest day left out still so, the same way (:func:`gps_plot.track.holds`;
+    BGÓ 2026-11-27: the arrow's horizontal test made a one-day across jump
+    look like motion). Without per-component σ (RTK windows, an old rates
+    file) every panel takes the arrow's :attr:`RateWindow.shown`."""
+    from gps_plot.track import holds
+
+    if win.neu is None or win.sigma is None:
+        return [win.shown] * 3
+    v = rotated_velocity(win.neu, azimuth)
+    s = rotated_sigma(win.sigma, azimuth)
+    if win.loo is not None and win.loo_sigma is not None:
+        lv = rotated_velocity(win.loo, azimuth)
+        ls = rotated_sigma(win.loo_sigma, azimuth)
+    else:
+        lv = ls = np.full(3, np.nan)
+    out = []
+    for c in range(3):
+        if not (np.isfinite(v[c]) and np.isfinite(s[c])):
+            out.append(win.shown)
+            continue
+        loo = ((float(lv[c]), float(ls[c]))
+               if np.isfinite(lv[c]) and np.isfinite(ls[c]) else None)  # fmt: skip
+        out.append(holds((float(v[c]), float(s[c])), loo))
+    return out
+
+
 def rate_lines(
     fig: Any,
     lines: Sequence[tuple[pd.DataFrame, RateWindow, str, str]],
@@ -692,17 +747,17 @@ def rate_lines(
 ) -> None:
     """Each ``(values as plotted, window, colour, name)``: its line fitted
     over the window, drawn over it (from ``start`` at the earliest) on the
-    three data panels, solid when the polar figure draws that arrow, dashed
-    when not; their slopes in a legend of their own at the top left of the
-    middle panel (BGÓ 2026-11-12: labels on the lines hid the data;
+    three data panels, solid on a panel whose component passes its own
+    test (:func:`component_shown`), dashed when not; their slopes in a
+    legend of their own at the top left of the middle panel (BGÓ 2026-11-12: labels on the lines hid the data;
     2026-11-13: across the motion is the quietest panel)."""
     from matplotlib.lines import Line2D
 
     handles, texts = [], []
     for i, (values, win, colour, name) in enumerate(lines):
         t0, t1 = win.end - pd.Timedelta(days=win.days), win.end
+        az = azimuths[i] if azimuths is not None else None
         if win.neu is not None:  # the polar arrow's own velocity
-            az = azimuths[i] if azimuths is not None else None
             got = given_line(values, t0, t1, rotated_velocity(win.neu, az))
         else:
             got = fit_line(values, t0, t1)
@@ -711,8 +766,9 @@ def rate_lines(
         slope, mid, tc = got
         a = max(t0, start)
         edge = "w" if colour in ("k", "black") else "k"  # a black line: white edge
-        style = "-" if win.shown else "--"
+        solid = component_shown(win, az)
         for k, ax in enumerate(fig.axes[:3]):
+            style = "-" if solid[k] else "--"
             if not np.isfinite(slope[k]):
                 continue
             lo, hi = ax.get_ylim()
@@ -729,9 +785,11 @@ def rate_lines(
         span = win.label or (f"{win.days * 1440:.0f} min" if win.days < 1 / 24
                              else f"{win.days * 24:g} h" if win.days <= 3
                              else f"{win.days:g} d")  # fmt: skip
-        handles.append(Line2D([], [], color=colour, lw=2.4, ls=style))
+        handles.append(
+            Line2D([], [], color=colour, lw=2.4, ls="-" if solid[0] else "--")
+        )
         texts.append(f"{name} {span}: {slope[0]:+.2f} mm/d"
-                     + ("" if win.shown else " (below its test)"))  # fmt: skip
+                     + ("" if solid[0] else " (below its test)"))  # fmt: skip
     if handles:
         # top left of the middle panel (the 2σ bars hold the top right)
         fig.axes[1].legend(handles, texts, loc="upper left",
