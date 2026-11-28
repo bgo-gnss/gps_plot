@@ -545,3 +545,23 @@ def test_steady_recent_motion_still_draws_its_arrow() -> None:
         colour_recent=True,
     )
     assert tr.recent_loo is not None and tr.recent_shown
+
+
+def test_ne_corr_of_the_pre_onset_residuals() -> None:
+    rng = np.random.default_rng(1)
+    n = rng.normal(size=400)
+    e = 0.5 * n + np.sqrt(1 - 0.25) * rng.normal(size=400)
+    pre = np.ones(400, dtype=bool)
+    assert track.ne_corr(np.vstack([n, e]), pre) == pytest.approx(0.5, abs=0.06)
+    assert track.ne_corr(np.vstack([n, e]), pre & (np.arange(400) < 5)) == 0.0
+
+
+def test_sigma_speed_takes_rho() -> None:
+    """A NE rate's speed σ grows with positive ρ, a NW rate's shrinks."""
+    ne = track.Rate(1.0, 1.0, 1.0, 1.0)
+    assert ne.sigma_speed == pytest.approx(1.0)
+    assert track.Rate(1.0, 1.0, 1.0, 1.0, 0.5).sigma_speed == pytest.approx(1.5**0.5)
+    assert track.Rate(1.0, -1.0, 1.0, 1.0, 0.5).sigma_speed == pytest.approx(0.5**0.5)
+    assert track.Rate(1.0, -1.0, 1.0, 1.0, 0.5).sigma_along(45.0) == pytest.approx(
+        1.5**0.5
+    )

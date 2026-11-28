@@ -140,12 +140,14 @@ YEAR = 365.25
 @dataclasses.dataclass(frozen=True)
 class Rate:
     """A horizontal line rate [mm/yr] and its 1-σ (white noise, floored at the
-    pre-onset daily scatter)."""
+    pre-onset daily scatter), with ``rho`` the N–E correlation of its errors
+    (the pre-onset residuals', :func:`ne_corr`; 0 = none known)."""
 
     north: float
     east: float
     sigma_north: float
     sigma_east: float
+    rho: float = 0.0
 
     @property
     def speed(self) -> float:
@@ -159,9 +161,37 @@ class Rate:
     @property
     def sigma_speed(self) -> float:
         """σ of :attr:`speed`, along the rate's direction."""
-        s = self.speed
-        un, ue = (self.north / s, self.east / s) if s > 0 else (1.0, 0.0)
-        return math.hypot(un * self.sigma_north, ue * self.sigma_east)
+        return self.sigma_along(self.azimuth if self.speed > 0 else 0.0)
+
+    def sigma_along(self, azimuth: float) -> float:
+        """σ of the rate's component toward ``azimuth`` [degrees], with the
+        N–E correlation (``rho``): positive ``rho`` widens it toward NE/SW
+        and narrows it toward NW/SE (BGÓ 2026-11-28, Fable's review: SVIN's
+        pre-onset residuals correlate +0.46, so ρ = 0 made its 308° motion
+        σ too large and its across σ too small)."""
+        return float(rotated_sigma(self.sigma_north, self.sigma_east, self.rho,
+                                   azimuth))  # fmt: skip
+
+
+def rotated_sigma(sn: float, se: float, rho: float, azimuth: float) -> float:
+    """σ of the component toward ``azimuth`` [degrees clockwise from north]
+    of an N/E pair with σ ``sn``, ``se`` and correlation ``rho``."""
+    a = math.radians(azimuth)
+    c, s = math.cos(a), math.sin(a)
+    var = (c * sn) ** 2 + (s * se) ** 2 + 2.0 * rho * c * s * sn * se
+    return math.sqrt(max(var, 0.0))
+
+
+def ne_corr(resid: npt.NDArray[np.float64], pre: npt.NDArray[np.bool_]) -> float:
+    """The correlation of the N and E residuals ``resid`` (rows N, E) on the
+    days ``pre`` (before the onset); 0 with fewer than 10 days or no spread."""
+    if int(pre.sum()) < 10:
+        return 0.0
+    n, e = resid[0, pre], resid[1, pre]
+    if not (np.std(n) > 0 and np.std(e) > 0):
+        return 0.0
+    rho = float(np.corrcoef(n, e)[0, 1])
+    return rho if math.isfinite(rho) else 0.0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -277,7 +307,7 @@ class Track:
         lo = self.recent_loo
         return holds(
             (r.speed, r.sigma_speed),
-            None if lo is None else (_along(lo, r), lo.sigma_speed),
+            None if lo is None else (_along(lo, r), lo.sigma_along(r.azimuth)),
         )
 
     @property
@@ -565,12 +595,13 @@ def wander_scale(
                      for c in range(r.shape[0])])  # fmt: skip
 
 
-def scaled(rate: Rate | None, k: FloatArray) -> Rate | None:
-    """``rate`` with its σ times ``k`` (N, E)."""
+def scaled(rate: Rate | None, k: FloatArray, rho: float = 0.0) -> Rate | None:
+    """``rate`` with its σ times ``k`` (N, E) and N–E correlation ``rho``."""
     if rate is None:
         return None
     return dataclasses.replace(rate, sigma_north=rate.sigma_north * float(k[0]),
-                               sigma_east=rate.sigma_east * float(k[1]))  # fmt: skip
+                               sigma_east=rate.sigma_east * float(k[1]),
+                               rho=rho)  # fmt: skip
 
 
 def running_median(y: FloatArray, n: int) -> FloatArray:
@@ -784,19 +815,22 @@ def station_track(
     if not shown.any() or t[-1] < t_on:
         raise ValueError(f"no data since {onset:%Y-%m-%d}")
     resid = detrend(t, y, in_pre)[0] if keep_trend else r
+    rho = ne_corr(resid, in_pre)
     since = scaled(
         line_rate(t, r, t_on, float(t[-1]), rms),
         wander_scale(t, resid, in_pre, (float(t[-1]) - t_on) * YEAR),
+        rho,
     )
     span = recent_span(t, t_on, recent_days)
     k_recent = wander_scale(t, resid, in_pre, span)
     recent = scaled(
-        line_rate(t, r, float(t[-1]) - span / YEAR, float(t[-1]), rms), k_recent
+        line_rate(t, r, float(t[-1]) - span / YEAR, float(t[-1]), rms), k_recent, rho
     )
     loo = without_newest(t, r[:2], float(t[-1]) - span / YEAR, rms)
     recent_loo = scaled(
         None if loo is None else Rate(loo[0][0], loo[1][0], loo[0][1], loo[1][1]),
         k_recent,
+        rho,
     )
     status, status_span = None, 0.0
     if status_days is not None:
@@ -804,6 +838,7 @@ def station_track(
         status = scaled(
             line_rate(t, r, float(t[-1]) - status_span / YEAR, float(t[-1]), rms),
             wander_scale(t, resid, in_pre, status_span),
+            rho,
         )  # fmt: skip
     return Track(
         marker, lon, lat, t[shown], r[0, shown], r[1, shown],

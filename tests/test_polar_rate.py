@@ -189,3 +189,11 @@ def test_component_rates_in_mm_per_day() -> None:
     assert got["neu_loo_mm_per_day"] == [1.0, -1.0, None]
     assert got["neu_loo_sigma_mm_per_day"] == [0.1, 0.2, None]
     assert "neu_loo_mm_per_day" not in polar.component_rates(hor, None)
+
+
+def test_component_rates_carry_the_ne_correlation() -> None:
+    from gps_plot import track
+
+    yd = polar.YEAR_DAYS
+    hor = track.Rate(yd, -yd, 0.1 * yd, 0.2 * yd, rho=0.4567)
+    assert polar.component_rates(hor, None)["ne_corr"] == 0.457
