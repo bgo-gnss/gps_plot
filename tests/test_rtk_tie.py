@@ -378,3 +378,23 @@ def test_read_rates_takes_the_sigmas(tmp_path) -> None:
     w = rt.read_rates(str(path))["SVIE"]["daily"]
     assert w.sigma is not None and w.sigma[:2] == (0.1, 0.1) and np.isnan(w.sigma[2])
     assert w.loo == (0.3, 0.05, -0.2) and w.loo_sigma == (0.1, 0.1, 0.3)
+
+
+def test_a_dashed_rate_line_gets_a_dashed_edge() -> None:
+    """A solid edge under a dashed line fills its gaps: it reads as solid."""
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(3, 1)
+    t = pd.date_range("2026-11-09 12:00", periods=15, freq="1D")
+    df = pd.DataFrame({"N": np.arange(15.0), "E": 0.0, "U": 0.0}, index=t)
+    win = rt.RateWindow(14.0, t[-1], True, "", (1.0, 0.1, 0.0),
+                        (0.1, 0.1, 0.1), (1.0, 0.0, 0.0), (0.1, 0.1, 0.1))  # fmt: skip
+    rt.rate_lines(fig, [(df, win, "red", "SVIN")], t[0])
+    fig.canvas.draw()
+    for ax, dashed in zip(axes, (False, True, True), strict=True):
+        edge, line = ax.get_lines()
+        assert edge.get_color() == "k" and line.get_color() == "red"
+        assert (edge.get_linestyle() == "--") is dashed
+        if dashed:  # the same dash lengths in points
+            assert np.allclose(edge._dash_pattern[1], line._dash_pattern[1])
+    plt.close(fig)

@@ -739,6 +739,12 @@ def component_shown(win: RateWindow, azimuth: float | None) -> list[bool]:
     return out
 
 
+#: rate line width, its edge's, and the dash pattern (in line widths) of a
+#: line below its test; the edge gets the same dashes in points
+LINE_W, EDGE_W = 2.4, 4.0
+DASH = (5.0, 3.0)
+
+
 def rate_lines(
     fig: Any,
     lines: Sequence[tuple[pd.DataFrame, RateWindow, str, str]],
@@ -776,9 +782,16 @@ def rate_lines(
                 mid[k] + slope[k] * ((x - tc) / pd.Timedelta(days=1)) for x in (a, t1)
             ]
             xs = [a.to_pydatetime(), t1.to_pydatetime()]
-            ax.plot(xs, ends, color=edge, lw=4.0, solid_capstyle="butt", zorder=7)
-            ax.plot(xs, ends, color=colour, lw=2.4, ls=style, solid_capstyle="butt",
-                    zorder=8)  # fmt: skip
+            # the edge dashed with the line: a solid edge fills the gaps and a
+            # dashed line reads as solid (BGÓ 2026-11-28, the 14 d across lines)
+            kw: dict[str, Any] = (
+                {} if solid[k] else {"dashes": [d * LINE_W / EDGE_W for d in DASH]}
+            )
+            ax.plot(xs, ends, color=edge, lw=EDGE_W, solid_capstyle="butt",
+                    dash_capstyle="butt", zorder=7, **kw)  # fmt: skip
+            ax.plot(xs, ends, color=colour, lw=LINE_W, ls=style, solid_capstyle="butt",
+                    dash_capstyle="butt", zorder=8,
+                    **({} if solid[k] else {"dashes": list(DASH)}))  # fmt: skip
             ax.set_ylim(lo, hi)
         if not np.isfinite(slope[0]):
             continue
@@ -786,7 +799,9 @@ def rate_lines(
                              else f"{win.days * 24:g} h" if win.days <= 3
                              else f"{win.days:g} d")  # fmt: skip
         handles.append(
-            Line2D([], [], color=colour, lw=2.4, ls="-" if solid[0] else "--")
+            Line2D(
+                [], [], color=colour, lw=LINE_W, ls="-" if solid[0] else (0.0, DASH)
+            )  # fmt: skip
         )
         texts.append(f"{name} {span}: {slope[0]:+.2f} mm/d"
                      + ("" if solid[0] else " (below its test)"))  # fmt: skip
