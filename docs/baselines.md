@@ -173,8 +173,8 @@ arrow); `--rtk` adds per pair (BGÓ 2026-11-12):
   also carries `neu_sigma_mm_per_day` and, for the 14-day one,
   `neu_loo_mm_per_day` + `neu_loo_sigma_mm_per_day`: the same window less
   its newest day. rtk-tie draws a panel's line solid only when THAT
-  component (motion/across/Up, σ rotated with N–E correlation taken as
-  zero) is above 2 σ with the newest day and without it, the same way
+  component (motion/across/Up, σ rotated with the N–E correlation
+  `ne_corr`, see below) is above 2 σ with the newest day and without it, the same way
   (`track.holds`, `rtk_tie.component_shown`); the legend follows the top
   panel. The 14-day arrow itself (and the Up arrow) needs the same: its
   speed above 2 σ and, without the newest day, its speed along the same
@@ -183,7 +183,27 @@ arrow); `--rtk` adds per pair (BGÓ 2026-11-12):
   day made SVIE's 14-day across rate 2.6 σ (0.2 σ two days back), and the
   arrow's horizontal-speed test drew its across and Up lines solid. RTK
   windows and older rates files carry no σ: every panel takes the arrow's
-  `shown`, as before.
+  `shown`, as before. A dashed line is drawn on a dashed black edge (a
+  solid edge filled the gaps and every line read as solid, 2026-11-28).
+
+  **The σ chain, calibrated (BGÓ 2026-11-28, Fable's review).** On every
+  pre-onset 14-day window (true rate zero; SVIN 197, SVIE 620 windows):
+  the σ = max(in-window scatter, pre-onset rms)/√sxx × k gives about the
+  nominal 2σ false rate (3–6 %); without the pre-onset floor it is
+  11–16 %. Keep the floor: at 14 days `wander_scale` has 2-day blocks, so
+  k only sees lag-1 autocorrelation, and the floor covers the multi-day
+  wander it misses. What was wrong was the N–E correlation: the
+  pre-onset residuals correlate (SVIN +0.46, SVIE +0.25), and taken as
+  zero SVIN's 308° motion σ was too large (0.5 % false) and its across σ
+  too small (12 %). `track.ne_corr` now measures ρ on the pre-onset
+  residuals; every `Rate` carries it (`rho`), `sigma_speed` /
+  `sigma_along` and the polar direction wedge use it, the rates file
+  writes it (`ne_corr`), and `rtk_tie.rotated_sigma` rotates with it
+  (old files: 0). On 27 Nov SVIN's 14-day motion went from 2.1 σ (dashed)
+  to 2.8 σ (2.4 σ without the newest day, solid); its across from 1.9 to
+  1.6 σ. Not yet done: Up is uncalibrated; the floor is an all-year rms
+  (SVIN E 3.7 mm in winter, 2.4 in summer); the map's 1-σ ellipse is
+  still drawn axis-aligned (no ρ).
 - **the RTK rate**, a line per component over the newest 10 and 30 min
   (1-minute values) and 6, 12, 24 and 72 h (`--rtk-rate`, default
   `10min,30min,6h,12h,24h,72h`). The SHORTEST window that passes its test
