@@ -985,8 +985,7 @@ def _movement_and_rate(
                              lw=1.0, zorder=5.5))  # fmt: skip
         # the direction's 1-σ as a wedge (BGÓ 2026-11-11): σ across the
         # rate over its speed
-        un, ue = r.north / r.speed, r.east / r.speed
-        across = float(np.hypot(ue * r.sigma_north, un * r.sigma_east))
+        across = r.sigma_along(r.azimuth + 90.0)  # with the N–E correlation
         spread = min(float(np.degrees(np.arctan2(across, r.speed))), 90.0)
         # matplotlib angles: from east, counter-clockwise
         mid = 90.0 - r.azimuth
@@ -2131,22 +2130,26 @@ def component_rates(
     up: tuple[float, float] | None,
     hor_loo: Any = None,
     up_loo: tuple[float, float] | None = None,
-) -> dict[str, list[float | None]]:
+) -> dict[str, list[float | None] | float]:
     """The rates file's per-component keys of one window [mm/d]:
     ``neu_sigma_mm_per_day`` (1 σ of N/E/U) and, with the leave-one-out
     rates (:attr:`gps_plot.track.Track.recent_loo`),
     ``neu_loo_mm_per_day`` + ``neu_loo_sigma_mm_per_day``: the same window
     less its newest day. ``rtk-tie --rates`` tests each panel's line on
     these (:func:`gps_plot.rtk_tie.component_shown`) instead of the
-    arrow's horizontal speed (BGÓ 2026-11-27)."""
+    arrow's horizontal speed (BGÓ 2026-11-27). ``ne_corr``: the N–E
+    correlation of the σ (:attr:`gps_plot.track.Rate.rho`), for the σ of
+    a rotated component (2026-11-28)."""
 
     def mm_d(x: float | None) -> float | None:
         return (
             None if x is None or not np.isfinite(x) else round(float(x) / YEAR_DAYS, 4)
         )
 
-    out = {"neu_sigma_mm_per_day": [mm_d(hor.sigma_north), mm_d(hor.sigma_east),
-                                    mm_d(up[1] if up is not None else None)]}  # fmt: skip
+    out: dict[str, list[float | None] | float] = {
+        "neu_sigma_mm_per_day": [mm_d(hor.sigma_north), mm_d(hor.sigma_east),
+                                 mm_d(up[1] if up is not None else None)],
+        "ne_corr": round(float(getattr(hor, "rho", 0.0)), 3)}  # fmt: skip
     if hor_loo is not None:
         out["neu_loo_mm_per_day"] = [mm_d(hor_loo.north), mm_d(hor_loo.east),
                                      mm_d(up_loo[0] if up_loo is not None else None)]  # fmt: skip

@@ -594,6 +594,8 @@ class RateWindow:
     #: the same window less its newest day, N/E/U and σ [mm/d] (None: no test)
     loo: tuple[float, float, float] | None = None
     loo_sigma: tuple[float, float, float] | None = None
+    #: the N–E correlation of the σ (``ne_corr``; 0: not in the file)
+    rho: float = 0.0
 
 
 def read_rates(path: str | None) -> dict[str, dict[str, RateWindow]]:
@@ -621,6 +623,7 @@ def read_rates(path: str | None) -> dict[str, dict[str, RateWindow]]:
                 days, end, bool(v["shown"]), label, _neu(v.get("neu_mm_per_day")),
                 _neu(v.get("neu_sigma_mm_per_day")), _neu(v.get("neu_loo_mm_per_day")),
                 _neu(v.get("neu_loo_sigma_mm_per_day")),
+                float(v.get("ne_corr") or 0.0),
             )  # fmt: skip
     return out
 
@@ -699,15 +702,19 @@ def rotated_velocity(neu: Sequence[float], azimuth: float | None) -> np.ndarray:
     return np.array([n * np.cos(a) + e * np.sin(a), -n * np.sin(a) + e * np.cos(a), u])
 
 
-def rotated_sigma(sigma: Sequence[float], azimuth: float | None) -> np.ndarray:
-    """N/E/U σ on the panels' axes (:func:`rotated_velocity`'s rotation; the
-    N–E correlation is not in the rates file, so taken as zero)."""
+def rotated_sigma(
+    sigma: Sequence[float], azimuth: float | None, rho: float = 0.0
+) -> np.ndarray:
+    """N/E/U σ on the panels' axes (:func:`rotated_velocity`'s rotation),
+    with ``rho`` the N–E correlation (BGÓ 2026-11-28, Fable's review: taken
+    as zero it made SVIN's motion σ too large and its across σ too small;
+    :func:`gps_plot.track.rotated_sigma`)."""
+    from gps_plot.track import rotated_sigma as along
+
     n, e, u = (float(x) for x in sigma)
     if azimuth is None:
         return np.array([n, e, u])
-    a = np.radians(azimuth)
-    return np.array([np.hypot(n * np.cos(a), e * np.sin(a)),
-                     np.hypot(n * np.sin(a), e * np.cos(a)), u])  # fmt: skip
+    return np.array([along(n, e, rho, azimuth), along(n, e, rho, azimuth + 90.0), u])
 
 
 def component_shown(win: RateWindow, azimuth: float | None) -> list[bool]:
@@ -722,10 +729,10 @@ def component_shown(win: RateWindow, azimuth: float | None) -> list[bool]:
     if win.neu is None or win.sigma is None:
         return [win.shown] * 3
     v = rotated_velocity(win.neu, azimuth)
-    s = rotated_sigma(win.sigma, azimuth)
+    s = rotated_sigma(win.sigma, azimuth, win.rho)
     if win.loo is not None and win.loo_sigma is not None:
         lv = rotated_velocity(win.loo, azimuth)
-        ls = rotated_sigma(win.loo_sigma, azimuth)
+        ls = rotated_sigma(win.loo_sigma, azimuth, win.rho)
     else:
         lv = ls = np.full(3, np.nan)
     out = []
@@ -737,6 +744,12 @@ def component_shown(win: RateWindow, azimuth: float | None) -> list[bool]:
                if np.isfinite(lv[c]) and np.isfinite(ls[c]) else None)  # fmt: skip
         out.append(holds((float(v[c]), float(s[c])), loo))
     return out
+
+
+#: rate line width, its edge's, and the dash pattern (in line widths) of a
+#: line below its test; the edge gets the same dashes in points
+LINE_W, EDGE_W = 2.4, 4.0
+DASH = (5.0, 3.0)
 
 
 def rate_lines(
@@ -776,9 +789,16 @@ def rate_lines(
                 mid[k] + slope[k] * ((x - tc) / pd.Timedelta(days=1)) for x in (a, t1)
             ]
             xs = [a.to_pydatetime(), t1.to_pydatetime()]
-            ax.plot(xs, ends, color=edge, lw=4.0, solid_capstyle="butt", zorder=7)
-            ax.plot(xs, ends, color=colour, lw=2.4, ls=style, solid_capstyle="butt",
-                    zorder=8)  # fmt: skip
+            # the edge dashed with the line: a solid edge fills the gaps and a
+            # dashed line reads as solid (BGÓ 2026-11-28, the 14 d across lines)
+            kw: dict[str, Any] = (
+                {} if solid[k] else {"dashes": [d * LINE_W / EDGE_W for d in DASH]}
+            )
+            ax.plot(xs, ends, color=edge, lw=EDGE_W, solid_capstyle="butt",
+                    dash_capstyle="butt", zorder=7, **kw)  # fmt: skip
+            ax.plot(xs, ends, color=colour, lw=LINE_W, ls=style, solid_capstyle="butt",
+                    dash_capstyle="butt", zorder=8,
+                    **({} if solid[k] else {"dashes": list(DASH)}))  # fmt: skip
             ax.set_ylim(lo, hi)
         if not np.isfinite(slope[0]):
             continue
@@ -786,7 +806,9 @@ def rate_lines(
                              else f"{win.days * 24:g} h" if win.days <= 3
                              else f"{win.days:g} d")  # fmt: skip
         handles.append(
-            Line2D([], [], color=colour, lw=2.4, ls="-" if solid[0] else "--")
+            Line2D(
+                [], [], color=colour, lw=LINE_W, ls="-" if solid[0] else (0.0, DASH)
+            )  # fmt: skip
         )
         texts.append(f"{name} {span}: {slope[0]:+.2f} mm/d"
                      + ("" if solid[0] else " (below its test)"))  # fmt: skip

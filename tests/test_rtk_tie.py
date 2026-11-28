@@ -378,3 +378,62 @@ def test_read_rates_takes_the_sigmas(tmp_path) -> None:
     w = rt.read_rates(str(path))["SVIE"]["daily"]
     assert w.sigma is not None and w.sigma[:2] == (0.1, 0.1) and np.isnan(w.sigma[2])
     assert w.loo == (0.3, 0.05, -0.2) and w.loo_sigma == (0.1, 0.1, 0.3)
+
+
+def test_a_dashed_rate_line_gets_a_dashed_edge() -> None:
+    """A solid edge under a dashed line fills its gaps: it reads as solid."""
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(3, 1)
+    t = pd.date_range("2026-11-09 12:00", periods=15, freq="1D")
+    df = pd.DataFrame({"N": np.arange(15.0), "E": 0.0, "U": 0.0}, index=t)
+    win = rt.RateWindow(14.0, t[-1], True, "", (1.0, 0.1, 0.0),
+                        (0.1, 0.1, 0.1), (1.0, 0.0, 0.0), (0.1, 0.1, 0.1))  # fmt: skip
+    rt.rate_lines(fig, [(df, win, "red", "SVIN")], t[0])
+    fig.canvas.draw()
+    for ax, dashed in zip(axes, (False, True, True), strict=True):
+        edge, line = ax.get_lines()
+        assert edge.get_color() == "k" and line.get_color() == "red"
+        assert (edge.get_linestyle() == "--") is dashed
+        if dashed:  # the same dash lengths in points
+            assert np.allclose(edge._dash_pattern[1], line._dash_pattern[1])
+    plt.close(fig)
+
+
+def test_rotated_sigma_takes_the_ne_correlation() -> None:
+    """Positive ρ widens σ toward NE/SW and narrows it toward NW/SE: on
+    SVIN's 308° axis the motion σ shrinks and the across σ grows."""
+    flat = rt.rotated_sigma((1.0, 1.0, 1.0), 308.0)
+    corr = rt.rotated_sigma((1.0, 1.0, 1.0), 308.0, 0.46)
+    assert corr[0] < flat[0] and corr[1] > flat[1] and corr[2] == flat[2]
+    # unit σ on both: var = 1 ± ρ·sin(2a)
+    s2a = np.sin(np.radians(2 * 308.0))
+    assert corr[0] ** 2 == pytest.approx(1 + 0.46 * s2a)
+    assert corr[1] ** 2 == pytest.approx(1 - 0.46 * s2a)
+
+
+def test_component_shown_uses_the_files_correlation() -> None:
+    """SVIN on 2026-11-27: motion 2.1 σ with ρ = 0 (dashed), 2.8 σ with the
+    pre-onset ρ = 0.46 (solid); across falls further below its test."""
+    t = pd.Timestamp("2026-11-27 12:00")
+    neu, sig = (0.6045, -0.1283, -0.7909), (0.1974, 0.2324, 0.5806)
+    loo, lsig = (0.6582, -0.0635, -1.1517), (0.2207, 0.2599, 0.6492)
+    flat = rt.RateWindow(14.0, t, True, "", neu, sig, loo, lsig)
+    corr = rt.RateWindow(14.0, t, True, "", neu, sig, loo, lsig, 0.46)
+    assert rt.component_shown(flat, 308.0)[:2] == [False, False]
+    assert rt.component_shown(corr, 308.0)[:2] == [True, False]
+
+
+def test_read_rates_takes_the_correlation(tmp_path) -> None:
+    import json
+
+    path = tmp_path / "r.json"
+    win = {"window_days": 14, "end": "2026-11-27T12:00", "shown": True,
+           "speed": 0.6, "neu_mm_per_day": [0.6, -0.1, -0.8],
+           "neu_sigma_mm_per_day": [0.2, 0.2, 0.6]}  # fmt: skip
+    path.write_text(json.dumps({"rovers": {
+        "SVIN": {"daily": {**win, "ne_corr": 0.46}},
+        "SVIE": {"daily": win}}}))  # fmt: skip
+    got = rt.read_rates(str(path))
+    assert got["SVIN"]["daily"].rho == 0.46
+    assert got["SVIE"]["daily"].rho == 0.0  # an old file: no correlation
