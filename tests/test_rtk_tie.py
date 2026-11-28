@@ -320,3 +320,61 @@ def test_rtk_since_takes_a_rolling_span() -> None:
     assert rtk_tie.rolling_days("13d") == 13.0
     assert rtk_tie.rolling_days("2.5d") == 2.5
     assert rtk_tie.rolling_days("2026-11-01") is None
+
+
+# --- each panel's own test (BGÓ 2026-11-27) ---------------------------------
+
+
+def _win(**kw) -> rt.RateWindow:
+    end = pd.Timestamp("2026-11-23 12:00")
+    return rt.RateWindow(14.0, end, True, "", **kw)
+
+
+def test_component_shown_tests_each_panel_alone() -> None:
+    # SVIE 23 Nov: motion axis 335°, arrow toward 29°; across passes with
+    # the newest day (0.37 > 2·0.13) but not without it
+    win = _win(neu=(0.40, 0.22, -0.44), sigma=(0.10, 0.10, 0.30),
+               loo=(0.32, 0.05, -0.25), loo_sigma=(0.10, 0.10, 0.28))  # fmt: skip
+    along, across, up = rt.component_shown(win, 335.0)
+    assert along and not across and not up
+
+
+def test_component_shown_falls_back_to_the_arrow_test() -> None:
+    assert rt.component_shown(_win(neu=(1.0, 0.0, 0.0)), 0.0) == [True] * 3
+    assert rt.component_shown(_win(), None) == [True] * 3
+
+
+def test_rotated_sigma() -> None:
+    s = rt.rotated_sigma((1.0, 2.0, 3.0), 90.0)
+    assert s == pytest.approx([2.0, 1.0, 3.0])
+    assert list(rt.rotated_sigma((1.0, 2.0, 3.0), None)) == [1.0, 2.0, 3.0]
+
+
+def test_rate_lines_dash_a_panel_below_its_own_test() -> None:
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(3, 1)
+    t = pd.date_range("2026-11-09 12:00", periods=15, freq="1D")
+    df = pd.DataFrame({"N": np.arange(15.0), "E": 0.0, "U": 0.0}, index=t)
+    win = rt.RateWindow(14.0, t[-1], True, "", (1.0, 0.1, 0.0),
+                        (0.1, 0.1, 0.1), (1.0, 0.0, 0.0), (0.1, 0.1, 0.1))  # fmt: skip
+    rt.rate_lines(fig, [(df, win, "red", "SVIN")], t[0])
+    styles = [[ln.get_linestyle() for ln in ax.get_lines() if ln.get_color() == "red"]
+              for ax in axes]  # fmt: skip
+    assert styles == [["-"], ["--"], ["--"]]
+    plt.close(fig)
+
+
+def test_read_rates_takes_the_sigmas(tmp_path) -> None:
+    import json
+
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps({"rovers": {"SVIE": {"daily": {
+        "window_days": 14, "end": "2026-11-23T12:00", "shown": True, "speed": 0.46,
+        "neu_mm_per_day": [0.4, 0.22, -0.43],
+        "neu_sigma_mm_per_day": [0.1, 0.1, None],
+        "neu_loo_mm_per_day": [0.3, 0.05, -0.2],
+        "neu_loo_sigma_mm_per_day": [0.1, 0.1, 0.3]}}}}))  # fmt: skip
+    w = rt.read_rates(str(path))["SVIE"]["daily"]
+    assert w.sigma is not None and w.sigma[:2] == (0.1, 0.1) and np.isnan(w.sigma[2])
+    assert w.loo == (0.3, 0.05, -0.2) and w.loo_sigma == (0.1, 0.1, 0.3)
