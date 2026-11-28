@@ -169,6 +169,21 @@ arrow); `--rtk` adds per pair (BGÓ 2026-11-12):
   its own frame). The Vöktun page shows the two figures side by side, each
   over the rtk-tie figure from 1 Aug (`--since 2026-08-01`): the daily
   frame figure under the daily one, the RTK + daily under the RTK one.
+  **Each panel its own test (BGÓ 2026-11-27).** A daily window's entry
+  also carries `neu_sigma_mm_per_day` and, for the 14-day one,
+  `neu_loo_mm_per_day` + `neu_loo_sigma_mm_per_day`: the same window less
+  its newest day. rtk-tie draws a panel's line solid only when THAT
+  component (motion/across/Up, σ rotated with N–E correlation taken as
+  zero) is above 2 σ with the newest day and without it, the same way
+  (`track.holds`, `rtk_tie.component_shown`); the legend follows the top
+  panel. The 14-day arrow itself (and the Up arrow) needs the same: its
+  speed above 2 σ and, without the newest day, its speed along the same
+  direction too (`Track.recent_shown`). Why: on 23 Nov SVIN and SVIE
+  jumped +7 mm across together (a shared day, not the slide); that one
+  day made SVIE's 14-day across rate 2.6 σ (0.2 σ two days back), and the
+  arrow's horizontal-speed test drew its across and Up lines solid. RTK
+  windows and older rates files carry no σ: every panel takes the arrow's
+  `shown`, as before.
 - **the RTK rate**, a line per component over the newest 10 and 30 min
   (1-minute values) and 6, 12, 24 and 72 h (`--rtk-rate`, default
   `10min,30min,6h,12h,24h,72h`). The SHORTEST window that passes its test

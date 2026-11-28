@@ -177,3 +177,15 @@ def test_level_change_is_where_it_is_minus_where_it_was() -> None:
     assert 0.0 < sigma[2] < 5.0
     assert end[2] == pytest.approx(-20.0, abs=2.0)
     assert pr.level_change(t, y, 10.0) is None
+
+
+def test_component_rates_in_mm_per_day() -> None:
+    from gps_plot import track
+
+    yd = polar.YEAR_DAYS
+    hor = track.Rate(yd, -yd, 0.1 * yd, 0.2 * yd)
+    got = polar.component_rates(hor, (2 * yd, 0.3 * yd), hor, None)
+    assert got["neu_sigma_mm_per_day"] == [0.1, 0.2, 0.3]
+    assert got["neu_loo_mm_per_day"] == [1.0, -1.0, None]
+    assert got["neu_loo_sigma_mm_per_day"] == [0.1, 0.2, None]
+    assert "neu_loo_mm_per_day" not in polar.component_rates(hor, None)

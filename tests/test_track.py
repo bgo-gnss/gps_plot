@@ -513,3 +513,35 @@ def test_rate_text_units() -> None:
     assert track.rate_text(-876.0, 212.0, daily=True, sign=True) == "-2.40 ± 0.58 mm/d"
     assert track.ref_label(365.25, True) == "1 mm/d"
     assert track.ref_label(100.0, False) == "100 mm/yr"
+
+
+# --- the newest day's leverage (BGÓ 2026-11-27) -----------------------------
+
+
+def test_holds_needs_the_rate_without_its_newest_day() -> None:
+    assert track.holds((3.0, 1.0), (2.5, 1.0))
+    assert not track.holds((3.0, 1.0), (0.5, 1.0))  # one day made it
+    assert not track.holds((3.0, 1.0), (-2.5, 1.0))  # the other way without it
+    assert track.holds((-3.0, 1.0), None)  # no leave-one-out: its own test
+    assert not track.holds((1.5, 1.0), (5.0, 1.0))
+
+
+def test_one_jump_on_the_newest_day_draws_no_recent_arrow() -> None:
+    """A still station whose newest day jumps (23 Nov at SVIN/SVIE): the
+    14-day rate may pass 2 σ, without that day it does not, so no arrow."""
+    t, y = _series(seed=7, noise=0.5)
+    y[:, -1] += 8.0
+    tr = track.station_track("SVIE", -16.8, 64.0, t, y, ONSET, PRE)
+    tr = dataclasses.replace(tr, colour_recent=True)
+    assert tr.recent is not None and tr.recent_loo is not None
+    assert tr.recent.speed > tr.recent_loo.speed
+    assert not tr.recent_shown
+
+
+def test_steady_recent_motion_still_draws_its_arrow() -> None:
+    t, y = _series(move=(400.0, -300.0), seed=7, noise=0.5)
+    tr = dataclasses.replace(
+        track.station_track("SVIN", -16.8, 64.0, t, y, ONSET, PRE),
+        colour_recent=True,
+    )
+    assert tr.recent_loo is not None and tr.recent_shown
