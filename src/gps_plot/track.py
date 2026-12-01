@@ -1853,7 +1853,9 @@ def draw_tracks(
                for tr in recent_mode):  # fmt: skip
             entries = [*entries, (f"no arrow: no motion above the noise "
                                   f"({RECENT_SIGMA:g} σ) in the last {recent_days} days",
-                                  "black")]  # fmt: skip
+                                  # the 14-day arrow's colour (ISFS red, BGÓ
+                                  # 2026-12-01), black for several colours
+                                  ref_arrow_colour(recent_mode))]  # fmt: skip
     if note:  # e.g. the reference station: what the motion is relative to
         entries = [(note, "black"), *entries]
     # a station that has gone quiet is stated, not left as a short trail
