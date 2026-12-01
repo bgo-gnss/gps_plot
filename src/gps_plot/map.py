@@ -644,6 +644,17 @@ def _add_track_options(p: argparse.ArgumentParser) -> None:
         "e.g. ISFS=red; the others keep the default cycle (blue, red, …)",
     )  # fmt: skip
     g.add_argument(
+        "--track-total-colour", default=None, metavar="COLOUR",
+        help="--track-colours recent: the T line of the movement since the "
+        "onset, its legend line and series line (default grey; purple as "
+        "the velocity map's --total)",
+    )  # fmt: skip
+    g.add_argument(
+        "--track-mean-colour", default=None, metavar="COLOUR",
+        help="--track-colours recent: the mean velocity arrow since the "
+        "onset and its legend line (default black)",
+    )  # fmt: skip
+    g.add_argument(
         "--track-colours", choices=("since", "recent"), default="since",
         help="since (default): the rate since the onset in the station's "
         "colour, the recent one black; recent: the recent rate in the "
@@ -2485,6 +2496,9 @@ def _draw_tracks(
                   for tr in tracks]  # fmt: skip
     # SVIE blue, SVIN red, … unless --track-station-colours names one
     tracks = track.with_colours(tracks, args.track_station_colours)
+    tracks = track.with_since_colours(
+        tracks, args.track_total_colour, args.track_mean_colour
+    )
     print(f"tracks since {onset:%Y-%m-%d} ({label}), trend {pre[0]:%Y-%m-%d} - "
           f"{pre[1]:%Y-%m-%d}: {len(tracks)} stations", file=sys.stderr)  # fmt: skip
     region = style.get("region") or tuple(fig.region)

@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import math
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -296,6 +297,13 @@ class Track:
     colour_days: float = 0.0
     #: :attr:`recent` with its newest day left out (:func:`holds`)
     recent_loo: Rate | None = None
+    #: recent mode: the T line of the movement since the onset, its legend
+    #: line and its series line (``--track-total-colour``; ISFS purple as
+    #: the SEY velocity map's totals, BGÓ 2026-12-01)
+    total_colour: str = SINCE_GREY
+    #: recent mode: the mean velocity arrow since the onset and its legend
+    #: line (``--track-mean-colour``)
+    mean_colour: str = SINCE_MEAN_COLOR
 
     @property
     def recent_shown(self) -> bool:
@@ -453,6 +461,17 @@ def detrend(
             m[2:] = 0.0
         r[c] = y[c] - g @ m
     return r, rms
+
+
+def zero_window(t: FloatArray, t_on: float) -> npt.NDArray[np.bool_]:
+    """The days whose median is the dots' zero: the ``ZERO_DAYS`` before the
+    onset; for a station installed within them or after the onset (fewer
+    than 3 days before it, none earlier: ISFS since its installation, BGÓ
+    2026-12-01) its first ``ZERO_DAYS``."""
+    out: npt.NDArray[np.bool_] = (t >= t_on - ZERO_DAYS / YEAR) & (t < t_on)
+    if t.size and int(out.sum()) < 3 and t[0] >= t_on - ZERO_DAYS / YEAR:
+        out = t < t[0] + ZERO_DAYS / YEAR
+    return out
 
 
 def pre_rates(
@@ -822,7 +841,7 @@ def station_track(
     # reaching past the onset (a station younger than it, ISFS) would draw
     # the rate since the onset again, grey (BGÓ 2026-12-01)
     before = pre_rate(t, y, in_pre) if keep_trend and pre[1] <= onset else None
-    near = (t >= t_on - ZERO_DAYS / YEAR) & (t < t_on)
+    near = zero_window(t, t_on)
     n_near = int(near.sum())
     if n_near >= 3:
         zero = np.median(r[:, near], axis=1)
@@ -891,7 +910,7 @@ def vertical_track(
     r, rms = detrend(t, u, in_pre, keep_line=keep_trend, keep_seasonal=keep_seasonal)
     before = (pre_rates(t, u, in_pre)[0]
               if keep_trend and pre[1] <= onset else None)  # fmt: skip
-    near = (t >= t_on - ZERO_DAYS / YEAR) & (t < t_on)
+    near = zero_window(t, t_on)
     n_near = int(near.sum())
     if n_near >= 3:
         zero = float(np.median(r[0, near]))
@@ -1055,6 +1074,26 @@ def with_colours(
     return out
 
 
+def with_since_colours(
+    tracks: Sequence[Track], total: str | None = None, mean: str | None = None
+) -> list[Track]:
+    """``tracks`` with the T line since the onset in ``total`` and the mean
+    velocity arrow in ``mean`` (None: the defaults, grey and black)."""
+    return [dataclasses.replace(tr, total_colour=total or tr.total_colour,
+                                mean_colour=mean or tr.mean_colour)
+            for tr in tracks]  # fmt: skip
+
+
+def mpl_colour(colour: str) -> str:
+    """A GMT colour for matplotlib: ``R/G/B`` → ``#rrggbb``, ``grayNN`` /
+    ``greyNN`` → the grey level; a name as it is."""
+    if "/" in colour:
+        r, g, b = (int(c) for c in colour.split("/"))
+        return f"#{r:02x}{g:02x}{b:02x}"
+    m = re.fullmatch(r"gr[ae]y(\d{1,3})", colour)
+    return str(int(m.group(1)) / 100.0) if m else colour
+
+
 def recent_key(
     recent_days: int, tracks: Sequence[Track] = (), onset: dt.date | None = None
 ) -> str:
@@ -1111,7 +1150,7 @@ def legend_entries(
     pm, deg = "±", "°"
     out: list[tuple[str, str]] = []
     greys: list[tuple[str, str]] = []  # recent mode: the displacements, last
-    means: list[str] = []  # ... the mean velocities (one line), before them
+    means: list[tuple[str, str]] = []  # ... the mean velocities (one line), before them
     for tr in tracks:
         if not tr.shown:  # --track-stations: its dots only
             continue
@@ -1142,11 +1181,11 @@ def legend_entries(
                     f"{tr.end_sigma:.0f} mm toward {az:.0f}{deg}")  # fmt: skip
             if vt is not None and vt.n_after:
                 line += f", up {vt.end:+.0f} {pm} {vt.end_sigma:.0f} mm"
-            greys.append((line, SINCE_GREY))
+            greys.append((line, tr.total_colour))
             if tr.since_shown and tr.since is not None:
                 s = tr.since
-                means.append(f"{tr.marker} {rate_text(s.speed, s.sigma_speed, daily=True)} "
-                             f"to {s.azimuth:.0f}{deg}")  # fmt: skip
+                means.append((f"{tr.marker} {rate_text(s.speed, s.sigma_speed, daily=True)} "
+                              f"to {s.azimuth:.0f}{deg}", tr.mean_colour))  # fmt: skip
             continue
         elif tr.since is not None:
             s = tr.since
@@ -1174,7 +1213,8 @@ def legend_entries(
             out.append((up_text(tr.marker, vt, onset, recent), tr.colour))
     if means:  # one black line (BGÓ 2026-11-17)
         # short (BGÓ 2026-11-17: clear of the km scale): day.month., "to"
-        out.append((f"since {onset:%d.%m.}: " + ", ".join(means), SINCE_MEAN_COLOR))
+        out.append((f"since {onset:%d.%m.}: " + ", ".join(m[0] for m in means),
+                    means[0][1]))  # fmt: skip
     return [*out, *greys]
 
 
@@ -1477,18 +1517,19 @@ def draw_up_arrows(
             got = up_vector(tr)
             if got is None or got[2] is not rate:
                 continue
-            dash = tr.colour_recent  # since the onset: grey dashed T line
+            dash = tr.colour_recent  # since the onset: the T line
             vecs.append(maps.VelocityVector(
                 tr.marker, tr.lon, tr.lat, east=0.0, north=got[0], sigma_east=0.0,
-                sigma_north=got[1], method="since-grey" if dash else tr.colour))  # fmt: skip
+                sigma_north=got[1],
+                method=f"since-{tr.total_colour}" if dash else tr.colour))  # fmt: skip
         if not vecs:
             continue
         scale = arrow_scale if rate else cm_per_mm
+        totals = {f"since-{tr.total_colour}": tr.total_colour for tr in tracks}
         maps.draw_velocity_vectors(
-            fig, vecs, colors={"since-grey": SINCE_GREY,
-                               **{tr.colour: tr.colour for tr in tracks}},
-            styles={"since-grey": SINCE_GREY_STYLE},
-            ends={"since-grey": SINCE_GREY_END},
+            fig, vecs, colors={**totals, **{tr.colour: tr.colour for tr in tracks}},
+            styles=dict.fromkeys(totals, SINCE_GREY_STYLE),
+            ends=dict.fromkeys(totals, SINCE_GREY_END),
             scale=scale, confidence=0.39, vector_head="0.2c", pen_width=UP_PEN,
             ellipse_pen=UP_ERROR_PEN, markers=False, labels=False,
         )  # fmt: skip
@@ -1571,11 +1612,12 @@ def draw_track_marks(
     mean = [maps.VelocityVector(
         tr.marker, tr.lon, tr.lat, east=tr.since.east, north=tr.since.north,
         sigma_east=tr.since.sigma_east, sigma_north=tr.since.sigma_north,
-        method="since-mean") for tr in moved
+        method=tr.mean_colour) for tr in moved
         if tr.since_shown and tr.since is not None]  # fmt: skip
     if arrows and mean:
         maps.draw_velocity_vectors(
-            fig, mean, colors={"since-mean": SINCE_MEAN_COLOR}, scale=arrow_scale,
+            fig, mean, colors={tr.mean_colour: tr.mean_colour for tr in moved},
+            scale=arrow_scale,
             confidence=0.39, vector_head=ARROW_HEAD, pen_width=ARROW_PEN,
             ellipse_pen=None, markers=False, labels=False,
         )  # fmt: skip
@@ -1628,14 +1670,15 @@ def draw_track_marks(
             (n, e), (sn, se) = tr.end, tr.end_sigmas
             disp.append(maps.VelocityVector(
                 tr.marker, tr.lon, tr.lat, east=e, north=n, sigma_east=se,
-                sigma_north=sn, method="since-grey"))  # fmt: skip
-        maps.draw_velocity_vectors(
-            fig, disp, colors={"since-grey": SINCE_GREY},
-            styles={"since-grey": SINCE_GREY_STYLE},
-            ends={"since-grey": SINCE_GREY_END}, scale=cm_per_mm,
-            confidence=0.39, vector_head=ARROW_HEAD, pen_width=SINCE_GREY_PEN,
-            ellipse_pen=f"0.6p,{SINCE_GREY}", markers=False, labels=False,
-        )  # fmt: skip
+                sigma_north=sn, method=tr.total_colour))  # fmt: skip
+        for colour in dict.fromkeys(tr.total_colour for tr in shifted):
+            maps.draw_velocity_vectors(
+                fig, [v for v in disp if v.method == colour], colors={colour: colour},
+                styles={colour: SINCE_GREY_STYLE}, ends={colour: SINCE_GREY_END},
+                scale=cm_per_mm, confidence=0.39, vector_head=ARROW_HEAD,
+                pen_width=SINCE_GREY_PEN, ellipse_pen=f"0.6p,{colour}", markers=False,
+                labels=False,
+            )  # fmt: skip
         if region is not None and width_cm:
             deg_per_cm = (region[1] - region[0]) / width_cm
             for v in disp:
@@ -1799,6 +1842,7 @@ def draw_tracks(
         projection=projection, arrow_ref=ref if arrows and moved else None,
         arrow_scale=scale, dot_ref=dot_ref, m_per_mm=m_per_mm,
         floor_cm=legend_floor_cm, t_key=t_key, arrow_note=arrow_note,
+        t_colour=recent_mode[0].total_colour if recent_mode else SINCE_GREY,
         newest=None if recent_mode else newest_day(tracks), daily=per_day(tracks),
     )  # fmt: skip
     boxes.append((0.0, right, 0.0, top))
@@ -1914,6 +1958,7 @@ def _draw_legend(
     floor_cm: float,
     newest: dt.date | None = None,
     t_key: str | None = None,
+    t_colour: str = SINCE_GREY,
     arrow_note: str | None = None,
     daily: bool = False,
 ) -> tuple[float, float]:
@@ -1961,9 +2006,9 @@ def _draw_legend(
     if t_key:  # as the SEY map's "100 mm moved since installed"
         x, y = at(0.0, n - 1)
         fig.plot(data=np.array([[x, y, 0.0, bar_cm]]), style=f"v{ARROW_HEAD}+et",
-                 pen=f"{SINCE_GREY_PEN},{SINCE_GREY}")  # fmt: skip
+                 pen=f"{SINCE_GREY_PEN},{t_colour}")  # fmt: skip
         x, y = at(bar_cm + 0.3, n - 1)
-        fig.text(x=x, y=y, text=t_text, font=f"{LEGEND_FONT},{SINCE_GREY}",
+        fig.text(x=x, y=y, text=t_text, font=f"{LEGEND_FONT},{t_colour}",
                  justify="LM")  # fmt: skip
     if arrow_ref is not None:
         x, y = at(0.0, n)
@@ -2046,7 +2091,7 @@ def rate_line(
 def _up_panel(ax: Any, vt: Vertical, onset: dt.date, t0: dt.datetime, lo: float,
               hi: float, before_days: int, recent_days: int, cmap: str,
               colour: str = SINCE_COLOR, recent_mode: bool = False,
-              open_days: float = 0.0) -> None:  # fmt: skip
+              open_days: float = 0.0, total: str = SINCE_GREY_MPL) -> None:  # fmt: skip
     """The Up panel of :func:`series_figure`: the days as there, the rates
     since the onset and of the last days drawn on them (the numbers of the
     map's legend line)."""
@@ -2058,11 +2103,11 @@ def _up_panel(ax: Any, vt: Vertical, onset: dt.date, t0: dt.datetime, lo: float,
     text = []
     if recent_mode and vt.n_after:  # the displacement's rate: grey dashed
         day, v, sv = moved_rate(vt.end, vt.end_sigma, vt.days, vt.end_count)
-        ax.plot([t0, t0 + dt.timedelta(days=day)], [0.0, vt.end], color=SINCE_GREY_MPL,
+        ax.plot([t0, t0 + dt.timedelta(days=day)], [0.0, vt.end], color=total,
                 lw=2, ls="--", zorder=4)  # fmt: skip
         text.append((f"since {onset:%d.%m}: moved {vt.end:+.0f} ± "
                      f"{vt.end_sigma:.0f} mm = {v:.0f} ± {sv:.0f} mm/yr",
-                     SINCE_GREY_MPL))  # fmt: skip
+                     total))  # fmt: skip
     lines = (
         ((vt.recent, colour, float(vt.days[-1]) - vt.recent_window,
           f"last {vt.recent_window:.0f} days"),)
@@ -2122,6 +2167,8 @@ def series_figure(
     on_map = tr.days >= -before_days
     recent_mode = tr.colour_recent
     open_days = tr.colour_days
+    total = (SINCE_GREY_MPL if tr.total_colour == SINCE_GREY
+             else mpl_colour(tr.total_colour))  # fmt: skip
     # recent mode (BGÓ 2026-11-08): the displacement's rate a grey dashed
     # line from the onset to the newest days, the recent rate in the
     # station's colour; else the rate since the onset and the recent black
@@ -2144,10 +2191,10 @@ def series_figure(
             end = tr.end[comp]
             sigma = tr.end_sigmas[comp]
             day, v, sv = moved_rate(end, sigma, tr.days, tr.end_count)
-            ax.plot([t0, t0 + dt.timedelta(days=day)], [0.0, end], color=SINCE_GREY_MPL,
+            ax.plot([t0, t0 + dt.timedelta(days=day)], [0.0, end], color=total,
                     lw=2, ls="--", zorder=4)  # fmt: skip
             text.append((f"since {onset:%d.%m}: moved {end:+.0f} ± {sigma:.0f} mm "
-                         f"= {v:.0f} ± {sv:.0f} mm/yr", SINCE_GREY_MPL))  # fmt: skip
+                         f"= {v:.0f} ± {sv:.0f} mm/yr", total))  # fmt: skip
         for rate, color, first, label in rates:
             if rate is None:
                 continue
@@ -2171,7 +2218,7 @@ def series_figure(
         ax.grid(True, color="0.85", lw=0.5)
     if vt is not None:
         _up_panel(axes[2], vt, onset, t0, lo, hi, before_days, recent_days, cmap,
-                  tr.colour, recent_mode, open_days)  # fmt: skip
+                  tr.colour, recent_mode, open_days, total)  # fmt: skip
     if open_days > 0:  # as the map: the last N days, open dots before them
         from matplotlib import cm as mpl_cm, colors as mpl_colors
 

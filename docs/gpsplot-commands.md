@@ -93,6 +93,14 @@ scale follows the arrows drawn (the longest, Up included, `ARROW_CM` / 1.5 cm
 in the zoom inset) and shrinks where an arrow with its 1-σ ellipse would leave
 the map or the inset (`track.arrow_scale_of`, as polar). The legend sits 0.1 cm
 above the bottom annotations, a bottom zoom inset 0.05 cm on it.
+BGÓ 2026-12-01 (Ísafjörður): `--track-station-colours ISFS=red` sets a
+listed station's colour; `--track-total-colour purple` the T line, its legend
+line and its series line (purple as the velocity map's `--total`),
+`--track-mean-colour gray40` the mean arrow and its legend line; dots older
+than `--track-colour-days` are white. `--track-seasonal keep` with
+`--track-trend keep` removes only the zero. A station installed within the
+zero window or after the onset (`--track 20251029`, ISFS's installation) is
+zeroed on the median of its first `ZERO_DAYS`.
 Area layers for any map: `--layers volcanic` (FutureVolc swarms, central
 volcanoes named, caldera rims) and `rural` (IS 50V main + local roads,
 building points, farm names; `vector/build_09_is50v.sh`); overlapping
