@@ -381,6 +381,21 @@ def test_moved_rate_starts_at_a_late_stations_first_day() -> None:
     assert first == 0.0 and v == pytest.approx(10.0, rel=0.01)
 
 
+def test_place_total_labels_keeps_numbers_apart() -> None:
+    # two T lines ending side by side, both pointing west: SEY5 and SEY6
+    items = [(5.0, 5.0, -1.0, 0.0, 0.4, 0.25), (5.05, 5.1, -1.0, 0.0, 0.4, 0.25)]
+    (ax, ay), (bx, by) = track.place_total_labels(items)
+    assert ax < 5.0 and bx < 5.05  # past the tips, westward
+    assert abs(ax - bx) >= 0.4 or abs(ay - by) >= 0.25  # not on top of each other
+    # a lone label sits straight past its tip
+    ((cx, cy),) = track.place_total_labels([(0.0, 0.0, 0.0, 1.0, 0.4, 0.25)])
+    assert cx == pytest.approx(0.0) and cy > 0.0
+    # off a station's point
+    ((dx, dy),) = track.place_total_labels([(0.0, 0.0, 0.0, 1.0, 0.4, 0.25)],
+                                           obstacles=[(0.0, 0.25)])  # fmt: skip
+    assert not (abs(dx) < 0.25 and abs(dy - 0.25) < 0.18)
+
+
 def test_detrend_keep_line_removes_only_the_seasonal() -> None:
     t, y = _series(noise=0.0)
     pre = t < track.yearf(PRE[1])

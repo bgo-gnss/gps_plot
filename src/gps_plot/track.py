@@ -1338,6 +1338,9 @@ class Drawn:
     lons: FloatArray
     lats: FloatArray
     cpt: str | None = None  # the dots' colour scale, for a zoom inset
+    #: the T lines' numbers (lon, lat, text, font), for the station names
+    #: to keep off (``--track-legend short``)
+    labels: tuple[tuple[float, float, str, str], ...] = ()
 
 
 def km_per_cm(region: Sequence[float], width_cm: float) -> float:
@@ -1489,6 +1492,50 @@ def up_vector(tr: Track) -> tuple[float, float, bool] | None:
     return vt.end, vt.end_sigma, False
 
 
+def place_total_labels(
+    items: Sequence[tuple[float, float, float, float, float, float]],
+    obstacles: Sequence[tuple[float, float]] = (),
+    gap: float = TOTAL_LABEL_GAP_CM,
+) -> list[tuple[float, float]]:
+    """Centres [cm] for labels ``(tip x, tip y, direction x, direction y,
+    width, height)`` [cm, unit direction]: past the tip along the direction,
+    else moved sideways (either side, up to three heights) or further out,
+    the first spot clear of the labels placed before it and of the
+    ``obstacles`` (points, a station's marker; BGÓ 2026-12-01: SEY5's and
+    SEY6's numbers ran into each other)."""
+    placed: list[tuple[float, float, float, float]] = []  # x0, x1, y0, y1
+
+    def clear(cx: float, cy: float, w: float, h: float) -> bool:
+        box = (cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2)
+        if any(box[0] < b[1] and b[0] < box[1] and box[2] < b[3] and b[2] < box[3]
+               for b in placed):  # fmt: skip
+            return False
+        return not any(box[0] - 0.05 < x < box[1] + 0.05 and box[2] - 0.05 < y < box[3] + 0.05
+                       for x, y in obstacles)  # fmt: skip
+
+    out = []
+    for tx, ty, dx, dy, w, h in items:
+        # the distance from the tip to the box's edge along the direction
+        reach = gap + 0.5 * (abs(dx) * w + abs(dy) * h)
+        px, py = -dy, dx  # sideways
+        tries = [(reach + a * h, k * 1.1 * h) for a in (0.0, 1.0, 2.0)
+                 for k in (0, 1, -1, 2, -2, 3, -3)]  # fmt: skip
+        spot = None
+        for along, side in tries:
+            cx = tx + dx * along + px * side
+            cy = ty + dy * along + py * side
+            if clear(cx, cy, w, h):
+                spot = (cx, cy)
+                break
+        if spot is None:  # nowhere clear: the first spot
+            spot = (tx + dx * reach, ty + dy * reach)
+        placed.append(
+            (spot[0] - w / 2, spot[0] + w / 2, spot[1] - h / 2, spot[1] + h / 2)
+        )
+        out.append(spot)
+    return out
+
+
 def draw_total_labels(
     fig: Any,
     tracks: Sequence[Track],
@@ -1496,23 +1543,41 @@ def draw_total_labels(
     region: Sequence[float],
     width_cm: float,
     cm_per_mm: float,
-) -> None:
+) -> list[tuple[float, float, str, str]]:
     """Each track's movement since the onset [mm] written past its T line's
     end in the T line's colour (``--track-legend short``: the numbers on the
-    map, not a legend line per station; BGÓ 2026-12-01, the SEY map)."""
+    map, not a legend line per station; BGÓ 2026-12-01, the SEY map), clear
+    of each other and of the stations (:func:`place_total_labels`); returns
+    them as ``(lon, lat, text, font)``."""
+    from gps_plot import maps
+
     deg_per_cm = (region[1] - region[0]) / width_cm
+
+    def cm(lon: float, lat: float) -> tuple[float, float]:
+        return ((lon - region[0]) / deg_per_cm,
+                (lat - region[2]) / (deg_per_cm * math.cos(math.radians(lat))))  # fmt: skip
+
+    h = maps.font_size_pt(TOTAL_LABEL_FONT) / 72 * 2.54
+    items, texts = [], []
     for tr in tracks:
         n, e = tr.end
         moved = math.hypot(n, e)
-        tip = max(moved * cm_per_mm, 0.0) + TOTAL_LABEL_GAP_CM
         az = math.atan2(e, n)
-        x = tr.lon + tip * math.sin(az) * deg_per_cm
-        y = tr.lat + tip * math.cos(az) * deg_per_cm * math.cos(math.radians(tr.lat))
-        justify = (
-            "L" if math.sin(az) > 0.3 else "R" if math.sin(az) < -0.3 else "C"
-        ) + ("B" if math.cos(az) > 0.3 else "T" if math.cos(az) < -0.3 else "M")
-        fig.text(x=x, y=y, text=f"{moved:.0f}", justify=justify,
-                 font=f"{TOTAL_LABEL_FONT},{tr.total_colour}")  # fmt: skip
+        sx, sy = cm(tr.lon, tr.lat)
+        tip = moved * cm_per_mm
+        text = f"{moved:.0f}"
+        items.append((sx + tip * math.sin(az), sy + tip * math.cos(az), math.sin(az),
+                      math.cos(az), maps.text_width_cm(text, TOTAL_LABEL_FONT), h))  # fmt: skip
+        texts.append(text)
+    spots = place_total_labels(items, [cm(tr.lon, tr.lat) for tr in tracks])
+    out = []
+    for tr, text, (cx, cy) in zip(tracks, texts, spots, strict=True):
+        lon = region[0] + cx * deg_per_cm
+        lat = region[2] + cy * deg_per_cm * math.cos(math.radians(tr.lat))
+        font = f"{TOTAL_LABEL_FONT},{tr.total_colour}"
+        fig.text(x=lon, y=lat, text=text, justify="CM", font=font)
+        out.append((lon, lat, text, font))
+    return out
 
 
 def draw_up_arrows(
@@ -1617,6 +1682,7 @@ def draw_track_marks(
     colour_lo: float | None = None,
     colour_top: float = 0.0,
     total_labels: bool = False,
+    label_sink: list[tuple[float, float, str, str]] | None = None,
 ) -> tuple[FloatArray, FloatArray]:
     """The dotted paths, the dots (coloured by ``cpt``, else the current
     CPT; with ``colour_lo`` [days] the older ones white; the colour
@@ -1749,8 +1815,10 @@ def draw_track_marks(
                 tips_y.append(v.lat + v.north * cm_per_mm * deg_per_cm
                               * math.cos(math.radians(v.lat)))  # fmt: skip
         if total_labels and region is not None and width_cm:
-            draw_total_labels(fig, shifted, region=region, width_cm=width_cm,
-                              cm_per_mm=cm_per_mm)  # fmt: skip
+            got = draw_total_labels(fig, shifted, region=region, width_cm=width_cm,
+                                    cm_per_mm=cm_per_mm)  # fmt: skip
+            if label_sink is not None:
+                label_sink.extend(got)
     few = [tr for tr in tracks if tr.shown and tr.since is None and tr.n_after > 0]
     if arrows and few and cm_per_mm:
         disp = []
@@ -1832,6 +1900,7 @@ def draw_tracks(
     scale = arrow_scale or auto_scale
 
     boxes: list[tuple[float, float, float, float]] = []
+    label_sink: list[tuple[float, float, str, str]] = []
     cpt = None
     open_days = max((tr.colour_days for tr in tracks), default=0.0)
     lo, top = colour_range(tracks) if tracks else (0.0, 0.0)
@@ -1847,7 +1916,7 @@ def draw_tracks(
         cm_per_mm=m_per_mm / (km_per_cm(region, width) * 1000.0),
         up=up, deg_per_cm=(region[1] - region[0]) / width,
         colour_lo=lo if open_days > 0 and tracks else None, colour_top=shift,
-        total_labels=short_legend,
+        total_labels=short_legend, label_sink=label_sink,
     )  # fmt: skip
     if tracks:
         # small, inside the upper right, on a white box (BGÓ 2026-10-28)
@@ -1946,7 +2015,7 @@ def draw_tracks(
         half = maps.text_width_cm(text, LEGEND_FONT) / 2 + 0.3
         boxes.append((width / 2 - half, width / 2 + half,
                       height - NEWEST_TOP_CM - 0.8, height))  # fmt: skip
-    return Drawn(top, tuple(boxes), lons, lats, cpt)
+    return Drawn(top, tuple(boxes), lons, lats, cpt, tuple(label_sink))
 
 
 def _cpt_file() -> str:
