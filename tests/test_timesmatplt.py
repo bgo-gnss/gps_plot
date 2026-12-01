@@ -579,6 +579,7 @@ def _grey_overlay_lines(fig):
         for ax in fig.axes[:3]
         for ln in ax.get_lines()
         if ln.get_markerfacecolor() == tplt.OUTLIER_FACE_COLOR
+        and ln.get_gid() != "corner-note-marker"  # the note's own marker
     ]
 
 
@@ -640,6 +641,7 @@ def _provisional_lines(fig):
         for ax in fig.axes[:3]
         for ln in ax.get_lines()
         if ln.get_markerfacecolor() == tplt.PROVISIONAL_FACE_COLOR
+        and ln.get_gid() != "corner-note-marker"  # the note's own marker
     ]
 
 
@@ -665,6 +667,26 @@ def _fig_with_provisional(monkeypatch, tmp_path, *, hide_outliers=False):
 def test_provisional_epochs_get_their_own_marker(monkeypatch, tmp_path):
     fig = _fig_with_provisional(monkeypatch, tmp_path)
     assert len(_provisional_lines(fig)) == 3  # one per component axis
+
+
+def test_provisional_points_are_explained(monkeypatch, tmp_path):
+    # BGÓ 2026-12-01: the yellow points needed a note
+    fig = _fig_with_provisional(monkeypatch, tmp_path)
+    note = tplt.PROVISIONAL_NOTE % (14, 14)
+    assert any(t.get_text() == note for t in fig.axes[0].texts)
+    # the yellow point in front of it, as on the graph
+    assert any(ln.get_gid() == "corner-note-marker"
+               and ln.get_markerfacecolor() == tplt.PROVISIONAL_FACE_COLOR
+               for ln in fig.axes[0].get_lines())  # fmt: skip
+    plain = _cleaned_fig(monkeypatch, tmp_path, hide=False)
+    texts = [t.get_text() for t in plain.axes[0].texts]
+    assert note not in texts
+    # the grey outliers explained too, the notes stacked, not overlapping
+    assert any(t.startswith("outliers: ") for t in texts)
+    ys = [
+        t.get_position()[1] for t in plain.axes[0].texts if t.get_gid() == "corner-note"
+    ]
+    assert len(ys) == len(set(ys))
 
 
 def test_provisional_epochs_stay_in_the_main_series(monkeypatch, tmp_path):

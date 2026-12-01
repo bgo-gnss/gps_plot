@@ -116,6 +116,12 @@ NETWORK_FACE_COLOR: str = "#505050"
 #: recognisable instead of the yellow marker hiding the green highlight.
 PROVISIONAL_LAST_EDGE_COLOR: str = "limegreen"
 PROVISIONAL_LAST_EDGE_WIDTH: float = 2.0
+#: the note under the first panel when provisional points are drawn
+PROVISIONAL_NOTE: str = (
+    "outliers in the last %g days: not removed yet; removed when older than %g days"
+)
+#: the note for the grey points (removed outliers)
+OUTLIER_NOTE: str = "outliers: %d day%s, removed"
 
 #: ABORT badge.  A component whose detection aborted is served RAW with only
 #: a UserWarning, so an aborted axis is otherwise indistinguishable from a
@@ -129,6 +135,9 @@ ABORT_BADGE_FACE: str = "mistyrose"
 #: ``convert -density 90`` EPS->PNG conversion, so direct-PNG output keeps
 #: the accustomed pixel dimensions.
 PNG_DPI: float = 90.0
+
+#: the lower-left notes of a panel stack upwards, this far apart [axes fraction]
+NOTE_STEP: float = 0.05
 
 _STYLE_INITIALIZED: bool = False
 _FRAME_FIG: Figure | None = None
@@ -1640,6 +1649,7 @@ def plotTime(
         highlight_last=highlight_last,
         open_points=open_points,
         data_color=data_color,
+        high_sigma_days=high_sigma_days,
     )
 
     panels = list(fig.axes[:3])  # before any twin axis joins them
@@ -1675,16 +1685,12 @@ def plotTime(
             )
 
     if sigma_note is not None:
-        fig.axes[2].text(
-            0.01,
-            0.02,
+        corner_note(
+            fig.axes[2],
             # the figure renders text through LaTeX (usetex): no raw σ/ρ
             "baseline $\\sigma$: "
             + sigma_note.replace("ρ", "$\\rho$").replace("σ", "$\\sigma$"),
-            transform=fig.axes[2].transAxes,
-            fontsize="small",
-            color="0.3",
-            va="bottom",
+            "0.3",
         )
 
     if show_ends:
@@ -1716,6 +1722,10 @@ def plotTime(
             markerfacecolor=OUTLIER_FACE_COLOR,
             markeredgecolor=OUTLIER_EDGE_COLOR,
         )
+        n_out = int(np.count_nonzero(np.isfinite(np.atleast_2d(oy)).any(axis=0)))
+        if n_out:  # what the grey points are (BGÓ 2026-12-01)
+            corner_note(fig.axes[0], OUTLIER_NOTE % (n_out, "" if n_out == 1 else "s"),
+                        OUTLIER_EDGE_COLOR, (OUTLIER_FACE_COLOR, OUTLIER_EDGE_COLOR))  # fmt: skip
 
     if iced is not None:
         # icing suspected (GAMIT autcln index, geo_dataread.autcln_stats):
@@ -1737,19 +1747,16 @@ def plotTime(
                 markerfacecolor=ICING_FACE_COLOR,
                 markeredgecolor=ICING_EDGE_COLOR,
             )
-        fig.axes[0].text(
-            0.01,
-            0.02,
+        corner_note(
+            fig.axes[0],
             "icing suspected: %d day%s (GAMIT autcln, %s)"
             % (
                 n_iced,
                 "" if n_iced == 1 else "s",
                 "removed" if icing_mode == "remove" else "kept",
             ),
-            transform=fig.axes[0].transAxes,
-            fontsize="small",
-            color=ICING_EDGE_COLOR,
-            va="bottom",
+            ICING_EDGE_COLOR,
+            (ICING_FACE_COLOR, ICING_EDGE_COLOR),
         )
 
     if buried is not None:
@@ -1772,19 +1779,16 @@ def plotTime(
                 markerfacecolor=SNOW_FACE_COLOR,
                 markeredgecolor=SNOW_EDGE_COLOR,
             )
-        fig.axes[-1].text(
-            0.01,
-            0.02,
+        corner_note(
+            fig.axes[-1],
             "antenna under snow suspected: %d day%s (Up, %s)"
             % (
                 n_buried,
                 "" if n_buried == 1 else "s",
                 "removed" if snow_mode == "remove" else "kept",
             ),
-            transform=fig.axes[-1].transAxes,
-            fontsize="small",
-            color=SNOW_EDGE_COLOR,
-            va="bottom",
+            SNOW_EDGE_COLOR,
+            (SNOW_FACE_COLOR, SNOW_EDGE_COLOR),
         )
 
     if netday is not None:
@@ -1806,16 +1810,12 @@ def plotTime(
                 markerfacecolor=NETWORK_FACE_COLOR,
                 markeredgecolor=NETWORK_EDGE_COLOR,
             )
-        fig.axes[0].text(
-            0.99,
-            0.02,
+        corner_note(
+            fig.axes[0],
             "network days: %d (whole solution bad, %s)"
             % (n_net, "removed" if network_mode == "remove" else "kept"),
-            transform=fig.axes[0].transAxes,
-            fontsize="small",
-            color=NETWORK_FACE_COLOR,
-            ha="right",
-            va="bottom",
+            NETWORK_FACE_COLOR,
+            (NETWORK_FACE_COLOR, NETWORK_EDGE_COLOR),
         )
 
     if cm_days:
@@ -1851,6 +1851,10 @@ def plotTime(
         )
         if highlight_last:
             fig = add_provisional_last(x, provisional[0], fig)
+        # what the yellow points are (BGÓ 2026-12-01: they were unexplained)
+        days = provisional_window(provisional_days)
+        corner_note(fig.axes[0], PROVISIONAL_NOTE % (days, days), PROVISIONAL_EDGE_COLOR,
+                    (PROVISIONAL_FACE_COLOR, PROVISIONAL_EDGE_COLOR))  # fmt: skip
 
     if overlay_pos_id is not None:
         fig = _add_session_overlay(
@@ -1886,15 +1890,7 @@ def plotTime(
                 y=np.asarray(model_series.y) + np.asarray(_shift)[:, None],
             )
         fig = add_model_curve(fig, model_series)
-        fig.axes[0].text(
-            0.01,
-            0.02,
-            model_note(model_series),
-            transform=fig.axes[0].transAxes,
-            fontsize="small",
-            color="0.3",
-            va="bottom",
-        )
+        corner_note(fig.axes[0], model_note(model_series), "0.3")
 
     if rate or rate_windows:
         # the velocity product's rate per window (gpsplot ts --rate): the
@@ -2550,12 +2546,16 @@ def drop_old_high_sigma(t: Any, y: Any, Dy: Any, days: float) -> Any:
     return out
 
 
-def mark_high_sigma(x: Any, y: Any, Dy: Any, fig: Figure) -> Figure:
+def mark_high_sigma(
+    x: Any, y: Any, Dy: Any, fig: Figure, keep_days: float | None = None
+) -> Figure:
     """Bold orange error bars on the epochs with a σ above
     :data:`HIGH_SIGMA_MM` in any component (drawn on all three panels, so
     the day is marked where its σ is small too), and a note counting them
     (East panel, low right: the North panel's corners hold other notes);
-    nothing when there are none."""
+    nothing when there are none. ``keep_days`` (``--high-sigma-days``):
+    the note says they go when older (BGÓ 2026-12-01: every class of
+    marked point says what it is and when it leaves the plot)."""
     sig = np.asarray(Dy, dtype=float)
     vals = np.asarray(y, dtype=float)
     if sig.ndim != 2 or sig.shape[0] < 3 or not sig.size:
@@ -2570,13 +2570,11 @@ def mark_high_sigma(x: Any, y: Any, Dy: Any, fig: Figure) -> Figure:
         fig.axes[i].errorbar(xs, vals[i, high], yerr=sig[i, high], fmt="none",
                              ecolor=HIGH_SIGMA_COLOR, elinewidth=1.6, capsize=2.5,
                              capthick=1.2, zorder=2.6)  # fmt: skip
-    east = fig.axes[1]
-    east.text(
-        0.99, 0.02,
-        f"$\\sigma$ above {HIGH_SIGMA_MM:g} mm: {n} day{'' if n == 1 else 's'} (orange bars)",
-        transform=east.transAxes, fontsize="small", color=HIGH_SIGMA_COLOR,
-        ha="right", va="bottom",
-    )  # fmt: skip
+    text = f"$\\sigma$ above {HIGH_SIGMA_MM:g} mm: {n} day{'' if n == 1 else 's'}"
+    if keep_days is not None and keep_days >= 0:
+        text += f"; removed when older than {keep_days:g} days"
+    corner_note(fig.axes[1], text, HIGH_SIGMA_COLOR, (HIGH_SIGMA_COLOR, HIGH_SIGMA_COLOR),
+                style="|")  # fmt: skip
     return fig
 
 
@@ -2595,6 +2593,7 @@ def stdTimesPlot(
     highlight_last: bool | None = None,
     open_points: bool = False,
     data_color: str = "r",
+    high_sigma_days: float | None = None,
 ) -> Figure:
     """Build a three-component time-series Figure and return it.
 
@@ -2644,7 +2643,7 @@ def stdTimesPlot(
         markeredgewidth=0.6 if open_points else None,
     )
 
-    fig = mark_high_sigma(x, y, Dy, fig)
+    fig = mark_high_sigma(x, y, Dy, fig, keep_days=high_sigma_days)
 
     # Last-point highlight (revived BGÓ 2026-07-27, suppressed 2026-07-11):
     # pairs with the green title fragment -- see the docstring.
@@ -2827,6 +2826,40 @@ def addPoints(
         )
 
     return fig
+
+
+def provisional_window(days: float | None) -> float:
+    """The provisional window [days]: ``days``, else geo_dataread's default."""
+    if days is not None:
+        return float(days)
+    try:
+        from geo_dataread.gps_views import PROVISIONAL_DAYS
+    except ImportError:  # an older geo_dataread
+        return 14.0
+    return float(PROVISIONAL_DAYS)
+
+
+def corner_note(
+    ax: Any,
+    text: str,
+    color: str,
+    marker: tuple[str, str] | None = None,
+    style: str = "o",
+) -> Any:
+    """A small note in ``ax``'s lower left, above the notes already there
+    (BGÓ 2026-12-01: the icing, model and provisional notes were drawn on
+    top of each other). ``marker`` (face, edge): the points it explains,
+    drawn in front of it as on the graph (BGÓ 2026-12-01)."""
+    k = sum(1 for t in ax.texts if t.get_gid() == "corner-note")
+    y = 0.02 + NOTE_STEP * k
+    x = 0.01
+    if marker is not None:
+        ax.plot([0.016], [y + 0.012], transform=ax.transAxes, marker=style,
+                markersize=5.5 if style == "o" else 9.0, markeredgewidth=1 if style == "o" else 2, markerfacecolor=marker[0], markeredgecolor=marker[1],
+                linestyle="none", clip_on=False, zorder=10, gid="corner-note-marker")  # fmt: skip
+        x = 0.03
+    return ax.text(x, y, text, transform=ax.transAxes, fontsize="small",
+                   color=color, va="bottom", ha="left", gid="corner-note")  # fmt: skip
 
 
 def add_provisional_last(x: Any, py: Any, fig: Figure) -> Figure:
