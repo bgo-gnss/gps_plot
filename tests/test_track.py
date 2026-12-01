@@ -145,6 +145,11 @@ def test_cli_track_options_and_onset(tmp_path) -> None:
         ["station", "ISFS", "--track", "20251029", "--track-arrow-fit", "mean"]
     )
     assert got.track_arrow_fit == "mean"
+    assert args.track_legend == "full"
+    got = p.parse_args(
+        ["station", "SEY4", "--track", "20210328", "--track-legend", "short"]
+    )
+    assert got.track_legend == "short"
     with pytest.raises(SystemExit):
         p.parse_args(["station", "ISFS", "--track", "20260923",
                       "--track-station-colours", "ISFS"])  # fmt: skip
@@ -363,6 +368,17 @@ def test_arrow_scale_fitted_to_the_mean_keeps_the_recent_on_it() -> None:
     assert mean_scale == pytest.approx(track.ARROW_CM / tr.since.speed)
     if fast.recent_shown:  # the default fits the faster recent arrow
         assert track.arrow_scale_of([fast])[0] < mean_scale
+
+
+def test_moved_rate_starts_at_a_late_stations_first_day() -> None:
+    # SEY1 installed two years after SEY's onset: its rate over its own days
+    days = np.arange(730.0, 730.0 + 365.25 + 1)
+    first, day, v, _ = track.moved_rate(10.0, 1.0, days, 1)
+    assert first == 730.0 and day == days[-1]
+    assert v == pytest.approx(10.0, rel=0.01)
+    # a station with days before the onset: from the onset
+    first, _, v, _ = track.moved_rate(10.0, 1.0, np.arange(-30.0, 366.0), 1)
+    assert first == 0.0 and v == pytest.approx(10.0, rel=0.01)
 
 
 def test_detrend_keep_line_removes_only_the_seasonal() -> None:
