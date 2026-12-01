@@ -130,6 +130,9 @@ def test_cli_track_options_and_onset(tmp_path) -> None:
     args = p.parse_args(["station", "SVIE", "--track", "20260923",
                          "--track-pre", "20240101:20260916", "--no-track-arrows"])  # fmt: skip
     assert args.track == "20260923" and args.track_arrows is False
+    assert args.track_seasonal == "remove"
+    assert p.parse_args(["station", "SVIE", "--track", "20260923",
+                         "--track-seasonal", "keep"]).track_seasonal == "keep"  # fmt: skip
     assert args.track_recent == track.RECENT_DAYS
     assert gmap.track_onset("20260923") == (ONSET, "2026-09-23")
     f = tmp_path / "events.yaml"
@@ -269,6 +272,43 @@ def test_detrend_keep_line_removes_only_the_seasonal() -> None:
     r, rms = track.detrend(t, y, pre, keep_line=True)
     assert np.allclose(np.diff(r[0]) * 365.25, -8.0, atol=1e-6)
     assert np.allclose(rms, 0.0, atol=1e-9)
+
+
+def test_detrend_keep_seasonal_keeps_the_annual_and_with_keep_line_the_raw() -> None:
+    t, y = _series(noise=0.0)
+    pre = t < track.yearf(PRE[1])
+    # keep_line + keep_seasonal: only the offset removed, the raw series
+    raw, rms = track.detrend(t, y, pre, keep_line=True, keep_seasonal=True)
+    assert np.allclose(raw - y, (raw - y)[:, :1], atol=1e-6)
+    assert np.allclose(rms, 0.0, atol=1e-9)  # the scatter of the full fit
+    # keep_seasonal alone: the line removed, the annual (1.5 sin in N) stays
+    seas, _ = track.detrend(t, y, pre, keep_seasonal=True)
+    left = seas[0] - 1.5 * np.sin(2 * np.pi * t)
+    assert np.allclose(left, left[0], atol=1e-6)
+
+
+def test_station_track_keep_seasonal_dots_follow_the_baseline() -> None:
+    t, y = _series(move=(200.0, -120.0), seed=4)
+    kw = dict(keep_trend=True)
+    both = track.station_track("SVIE", -16.8, 64.0, t, y, ONSET, PRE,
+                               keep_seasonal=True, **kw)  # fmt: skip
+    seas = track.station_track("SVIE", -16.8, 64.0, t, y, ONSET, PRE, **kw)
+    # the dots differ by the (fitted) annual term only, the noise is the same
+    diff = both.north - seas.north
+    annual = 1.5 * np.sin(2 * np.pi * both.t)
+    assert np.allclose(diff - annual, (diff - annual).mean(), atol=0.1)
+    assert np.ptp(annual) > 0.2  # the window shows some of the annual
+    assert both.scatter_ne == pytest.approx(seas.scatter_ne)
+    assert both.since is not None and math.isfinite(both.since.sigma_north)
+
+
+def test_reference_mean_keep_seasonal() -> None:
+    a, b = _series(seed=5), _series(seed=6)
+    t, mean = track.reference_mean([a, b], PRE, keep_trend=True, keep_seasonal=True)
+    g = np.column_stack([np.ones_like(t), t, np.sin(2 * np.pi * t)])
+    m, *_ = np.linalg.lstsq(g, mean[0], rcond=None)
+    assert m[1] == pytest.approx(-8.0, abs=0.5)
+    assert m[2] == pytest.approx(1.5, abs=0.3)
 
 
 def test_reference_mean_keep_trend_carries_the_common_motion() -> None:

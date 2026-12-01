@@ -135,6 +135,7 @@ def status_record(
     keep_trend: bool,
     reference: Mapping[str, Any] | None = None,
     made: dt.datetime | None = None,
+    keep_seasonal: bool = False,
 ) -> dict[str, Any]:
     """The status file's content (``SCHEMA`` 1). ``reference``: ``asked``,
     ``kept`` and ``dropped`` (``[{"station", "speed"}]``) reference
@@ -170,6 +171,7 @@ def status_record(
         "view": "cleaned",
         "common_mode": "subtract" if common_mode else "off",
         "trend": "keep" if keep_trend else "remove",
+        "seasonal": "keep" if keep_seasonal else "remove",
         "reference": ref or None,
         "stations": [station_record(tr, role(tr.marker)) for tr in tracks],
     }

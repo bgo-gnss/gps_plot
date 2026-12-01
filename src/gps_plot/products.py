@@ -1375,6 +1375,8 @@ def map_caption(
         onset = onset_text(_option(argv, "--track"), events)
         kept = ("; leitni fyrir atburðinn haldið (hraði fyrir hann grár)"
                 if _option(argv, "--track-trend") == "keep" else "")  # fmt: skip
+        if _option(argv, "--track-seasonal") == "keep":
+            kept += "; árstíðasveifla ekki fjarlægð"
         up = ("" if "--no-track-up" in argv
               else f"; lóðrétt færsla frá {onset} (ör upp/niður á stöð)")  # fmt: skip
         return (f"{label}: daglegar stöður frá {onset}{_ref_text(argv)}, litaðar "
@@ -1409,9 +1411,15 @@ def track_series_caption(
     """A track map's series of one station."""
     recent = _option(argv, "--track-recent") or "14"
     onset = onset_text(_option(argv, "--track"), events)
-    trend = ("árstíðasveifla fyrir {0} fjarlægð, leitni haldið"
-             if _option(argv, "--track-trend") == "keep"
-             else "leitni fyrir {0} fjarlægð").format(onset)  # fmt: skip
+    keep_trend = _option(argv, "--track-trend") == "keep"
+    keep_seasonal = _option(argv, "--track-seasonal") == "keep"
+    trend = (
+        "ekkert fjarlægt nema núllpunktur (leitni og árstíðasveifla haldið)"
+        if keep_trend and keep_seasonal
+        else "leitni fyrir {0} fjarlægð, árstíðasveiflu haldið" if keep_seasonal
+        else "árstíðasveifla fyrir {0} fjarlægð, leitni haldið" if keep_trend
+        else "leitni fyrir {0} fjarlægð"
+    ).format(onset)  # fmt: skip
     comps = "norður og austur" if "--no-track-up" in argv else "norður, austur og upp"
     return (f"{sta}: {comps}{_ref_text(argv)}, {trend}; hraði frá "
             f"{onset} (blátt) og síðustu {recent} daga (svart)")  # fmt: skip
