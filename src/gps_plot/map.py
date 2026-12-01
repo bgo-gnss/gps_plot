@@ -253,6 +253,17 @@ def _window(value: str) -> tuple[dt.datetime, dt.datetime | None]:
     return (s, e)
 
 
+def _station_colours(value: str) -> dict[str, str]:
+    """``STA=COLOUR[,STA=COLOUR…]`` → ``{STA: COLOUR}`` (STA upper case)."""
+    out = {}
+    for part in value.split(","):
+        sta, sep, colour = part.partition("=")
+        if not sep or not sta.strip() or not colour.strip():
+            raise argparse.ArgumentTypeError(f"{part!r}: use STA=COLOUR")
+        out[sta.strip().upper()] = colour.strip()
+    return out
+
+
 def _last(value: str) -> tuple[int, int]:
     """``DAYS`` or ``FROM:TO`` days before the end: ``--last 7`` = ``7:0``."""
     first, sep, second = value.partition(":")
@@ -625,6 +636,12 @@ def _add_track_options(p: argparse.ArgumentParser) -> None:
         "--track-stations", default=None, metavar="STA[,STA…]",
         help="draw arrows and legend lines only for these stations (the "
         "others: dots only, still references); default all",
+    )  # fmt: skip
+    g.add_argument(
+        "--track-station-colours", type=_station_colours, default=None,
+        metavar="STA=COLOUR[,STA=COLOUR…]",
+        help="a listed station's colour (its rate arrow and legend lines), "
+        "e.g. ISFS=red; the others keep the default cycle (blue, red, …)",
     )  # fmt: skip
     g.add_argument(
         "--track-colours", choices=("since", "recent"), default="since",
@@ -2466,7 +2483,8 @@ def _draw_tracks(
     if args.track_colour_days > 0:
         tracks = [dataclasses.replace(tr, colour_days=args.track_colour_days)
                   for tr in tracks]  # fmt: skip
-    tracks = track.with_colours(tracks)  # SVIE blue, SVIN red, …
+    # SVIE blue, SVIN red, … unless --track-station-colours names one
+    tracks = track.with_colours(tracks, args.track_station_colours)
     print(f"tracks since {onset:%Y-%m-%d} ({label}), trend {pre[0]:%Y-%m-%d} - "
           f"{pre[1]:%Y-%m-%d}: {len(tracks)} stations", file=sys.stderr)  # fmt: skip
     region = style.get("region") or tuple(fig.region)
