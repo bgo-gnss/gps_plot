@@ -131,6 +131,13 @@ def test_cli_track_options_and_onset(tmp_path) -> None:
                          "--track-pre", "20240101:20260916", "--no-track-arrows"])  # fmt: skip
     assert args.track == "20260923" and args.track_arrows is False
     assert args.track_seasonal == "remove"
+    assert args.track_station_colours is None
+    got = p.parse_args(["station", "ISFS", "--track", "20260923",
+                        "--track-station-colours", "isfs=red, SVIN=#2ca02c"])  # fmt: skip
+    assert got.track_station_colours == {"ISFS": "red", "SVIN": "#2ca02c"}
+    with pytest.raises(SystemExit):
+        p.parse_args(["station", "ISFS", "--track", "20260923",
+                      "--track-station-colours", "ISFS"])  # fmt: skip
     assert p.parse_args(["station", "SVIE", "--track", "20260923",
                          "--track-seasonal", "keep"]).track_seasonal == "keep"  # fmt: skip
     assert args.track_recent == track.RECENT_DAYS
@@ -264,6 +271,27 @@ def test_keep_trend_keeps_and_measures_the_motion_before() -> None:
     assert any(text.startswith("SVIE before: N -8")
                for text, _ in track.legend_entries([tr], ONSET, 14))  # fmt: skip
     assert track.station_track("SVIE", -16.8, 64.0, t, y, ONSET, PRE).before is None
+
+
+def test_no_before_rate_when_the_window_reaches_past_the_onset() -> None:
+    # ISFS: a station younger than the onset, its window over the dots too;
+    # a "before" rate would be the rate since the onset again
+    t, y = _series(move=(200.0, -120.0), seed=4)
+    late = (PRE[0], ONSET + dt.timedelta(days=30))
+    tr = track.station_track("ISFS", -23.1, 66.1, t, y, ONSET, late, keep_trend=True)
+    assert tr.before is None
+    assert not any(
+        "before" in text for text, _ in track.legend_entries([tr], ONSET, 14)
+    )
+
+
+def test_with_colours_takes_a_stations_colour_the_others_keep_the_cycle() -> None:
+    t, y = _series(move=(200.0, -120.0), seed=4)
+    a = track.station_track("SVIE", -16.8, 64.0, t, y, ONSET, PRE)
+    b = dataclasses.replace(a, marker="SVIN")
+    assert [tr.colour for tr in track.with_colours([a, b])] == ["blue", "red"]
+    got = track.with_colours([a, b], {"svie": "darkgreen"})
+    assert [tr.colour for tr in got] == ["darkgreen", "red"]
 
 
 def test_detrend_keep_line_removes_only_the_seasonal() -> None:
