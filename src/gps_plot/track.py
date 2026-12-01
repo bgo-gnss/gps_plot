@@ -1084,9 +1084,25 @@ def with_since_colours(
             for tr in tracks]  # fmt: skip
 
 
+#: GMT's (X11) colour names that matplotlib's (CSS) names draw otherwise
+GMT_NAMES = {"purple": "#a020f0", "green": "#00ff00", "maroon": "#b03060",
+             "gray": "#bebebe", "grey": "#bebebe"}  # fmt: skip
+
+
+def ref_arrow_colour(recent_mode: Sequence[Track]) -> str:
+    """The legend's reference arrow (the recent rate's scale): in the
+    stations' colour when they share one (ISFS red, BGÓ 2026-12-01: a black
+    key for a red arrow did not match), else black."""
+    colours = {tr.colour for tr in recent_mode}
+    return colours.pop() if len(colours) == 1 else "black"
+
+
 def mpl_colour(colour: str) -> str:
     """A GMT colour for matplotlib: ``R/G/B`` → ``#rrggbb``, ``grayNN`` /
-    ``greyNN`` → the grey level; a name as it is."""
+    ``greyNN`` → the grey level, a GMT name that matplotlib draws otherwise
+    (purple) → GMT's; a name as it is."""
+    if colour.lower() in GMT_NAMES:
+        return GMT_NAMES[colour.lower()]
     if "/" in colour:
         r, g, b = (int(c) for c in colour.split("/"))
         return f"#{r:02x}{g:02x}{b:02x}"
@@ -1526,13 +1542,19 @@ def draw_up_arrows(
             continue
         scale = arrow_scale if rate else cm_per_mm
         totals = {f"since-{tr.total_colour}": tr.total_colour for tr in tracks}
-        maps.draw_velocity_vectors(
-            fig, vecs, colors={**totals, **{tr.colour: tr.colour for tr in tracks}},
-            styles=dict.fromkeys(totals, SINCE_GREY_STYLE),
-            ends=dict.fromkeys(totals, SINCE_GREY_END),
-            scale=scale, confidence=0.39, vector_head="0.2c", pen_width=UP_PEN,
-            ellipse_pen=UP_ERROR_PEN, markers=False, labels=False,
-        )  # fmt: skip
+        colors = {**totals, **{tr.colour: tr.colour for tr in tracks}}
+        # the T line's 1-σ bar in its colour (BGÓ 2026-12-01: a black bar
+        # on a purple T did not match), a rate arrow's black
+        for method in dict.fromkeys(v.method for v in vecs):
+            maps.draw_velocity_vectors(
+                fig, [v for v in vecs if v.method == method], colors=colors,
+                styles=dict.fromkeys(totals, SINCE_GREY_STYLE),
+                ends=dict.fromkeys(totals, SINCE_GREY_END),
+                scale=scale, confidence=0.39, vector_head="0.2c", pen_width=UP_PEN,
+                ellipse_pen=(f"0.8p,{totals[method]}" if method in totals
+                             else UP_ERROR_PEN),
+                markers=False, labels=False,
+            )  # fmt: skip
         xs += [v.lon for v in vecs]
         ys += [v.lat + v.north * scale * deg_per_cm for v in vecs]
     return xs, ys
@@ -1843,6 +1865,7 @@ def draw_tracks(
         arrow_scale=scale, dot_ref=dot_ref, m_per_mm=m_per_mm,
         floor_cm=legend_floor_cm, t_key=t_key, arrow_note=arrow_note,
         t_colour=recent_mode[0].total_colour if recent_mode else SINCE_GREY,
+        arrow_colour=ref_arrow_colour(recent_mode),
         newest=None if recent_mode else newest_day(tracks), daily=per_day(tracks),
     )  # fmt: skip
     boxes.append((0.0, right, 0.0, top))
@@ -1959,6 +1982,7 @@ def _draw_legend(
     newest: dt.date | None = None,
     t_key: str | None = None,
     t_colour: str = SINCE_GREY,
+    arrow_colour: str = "black",
     arrow_note: str | None = None,
     daily: bool = False,
 ) -> tuple[float, float]:
@@ -2014,11 +2038,12 @@ def _draw_legend(
         x, y = at(0.0, n)
         maps._draw_vector_layer(
             fig, np.array([x]), np.array([y]), np.array([float(arrow_ref)]),
-            np.array([0.0]), color="black", scale=arrow_scale, confidence=0.39,
+            np.array([0.0]), color=arrow_colour, scale=arrow_scale, confidence=0.39,
             head=ARROW_HEAD, pen_width=ARROW_PEN,
         )  # fmt: skip
         x, y = at(0.0, n + 0.8)
-        fig.text(x=x, y=y, text=ref_text, font=f"{LEGEND_FONT},black", justify="LM")
+        fig.text(x=x, y=y, text=ref_text, font=f"{LEGEND_FONT},{arrow_colour}",
+                 justify="LM")  # fmt: skip
     x0, y0 = at(dot_x, n)
     bar_deg = dot_ref * m_per_mm / 1000.0 / (111.195 * math.cos(math.radians(y0)))
     draw_dot_pair(fig, x0, y0, bar_deg)
