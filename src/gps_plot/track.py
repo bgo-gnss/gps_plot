@@ -115,6 +115,9 @@ CBAR_BOX = "+gwhite@15+p0.4p,gray40+c0.1c/0.1c"
 CBAR_BOX_HEIGHT_CM = 1.4
 #: the monitoring look's newest day, top centre: its top below the map's [cm]
 NEWEST_TOP_CM = 0.35
+#: the fill of the dots older than ``--track-colour-days`` (white: an
+#: unfilled one vanished on the --steep tint)
+OLD_DOT_FILL = "white"
 #: with open (older) dots: the box's extra room at the bottom for their key
 #: (an open circle, "older than N days"), and that key's height below the
 #: map's top [cm]
@@ -289,7 +292,7 @@ class Track:
     #: grey dashed (``--track-colours recent``)
     colour_recent: bool = False
     #: the dots coloured over the newest this many days only, older ones
-    #: open black (``--track-colour-days``; 0: all coloured)
+    #: white with a black edge (``--track-colour-days``; 0: all coloured)
     colour_days: float = 0.0
     #: :attr:`recent` with its newest day left out (:func:`holds`)
     recent_loo: Rate | None = None
@@ -1502,7 +1505,7 @@ def draw_track_marks(
     colour_top: float = 0.0,
 ) -> tuple[FloatArray, FloatArray]:
     """The dotted paths, the dots (coloured by ``cpt``, else the current
-    CPT; with ``colour_lo`` [days] the older ones open black; the colour
+    CPT; with ``colour_lo`` [days] the older ones white; the colour
     of a dot is its day less ``colour_top``: days before the newest) and the
     arrows of ``tracks``; on the map or in a zoom inset at its own scale.
     A station with too few days for a rate gets a displacement arrow to
@@ -1528,8 +1531,10 @@ def draw_track_marks(
     if z.size:
         order = np.argsort(z, kind="stable")  # newest on top
         old = z[order] < colour_lo if colour_lo is not None else np.zeros(z.size, bool)
-        if old.any():  # older than the colours: open black (as the polar plot)
-            fig.plot(x=x[order][old], y=y[order][old], style=DOT_STYLE, pen=DOT_PEN)
+        if old.any():  # older than the colours: white, black edge (BGÓ
+            # 2026-12-01: an open dot vanished on the steep-slope tint)
+            fig.plot(x=x[order][old], y=y[order][old], style=DOT_STYLE, pen=DOT_PEN,
+                     fill=OLD_DOT_FILL)  # fmt: skip
         if (~old).any():
             # a day past the top (a reference newer than the watched
             # stations) takes the top colour
@@ -1742,7 +1747,7 @@ def draw_tracks(
             left = width - 0.45 - CBAR_WIDTH * width
             y = (height - CBAR_OPEN_Y_CM) / height
             cx, cy = maps.region_point(region, (left + 0.15) / width, y)
-            fig.plot(x=[cx], y=[cy], style="c0.09c", pen=DOT_PEN)
+            fig.plot(x=[cx], y=[cy], style="c0.09c", pen=DOT_PEN, fill=OLD_DOT_FILL)
             tx, ty = maps.region_point(region, (left + 0.28) / width, y)
             fig.text(x=tx, y=ty, justify="LM", font=CBAR_NOTE_FONT,
                      text=f"since {onset:%d.%m.%Y} until {open_days:g} days ago")  # fmt: skip

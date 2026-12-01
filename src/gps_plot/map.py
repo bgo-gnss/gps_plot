@@ -634,7 +634,7 @@ def _add_track_options(p: argparse.ArgumentParser) -> None:
     )  # fmt: skip
     g.add_argument(
         "--track-colour-days", type=float, default=0.0, metavar="DAYS",
-        help="colour the dots of the newest DAYS only, older ones open black "
+        help="colour the dots of the newest DAYS only, older ones white "
         "(as gpsplot polar; default 0: all coloured)",
     )  # fmt: skip
     g.add_argument(
