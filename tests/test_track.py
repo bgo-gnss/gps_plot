@@ -135,6 +135,11 @@ def test_cli_track_options_and_onset(tmp_path) -> None:
     got = p.parse_args(["station", "ISFS", "--track", "20260923",
                         "--track-station-colours", "isfs=red, SVIN=#2ca02c"])  # fmt: skip
     assert got.track_station_colours == {"ISFS": "red", "SVIN": "#2ca02c"}
+    assert args.track_total_colour is None and args.track_mean_colour is None
+    got = p.parse_args(["station", "ISFS", "--track", "20251029",
+                        "--track-total-colour", "purple",
+                        "--track-mean-colour", "gray40"])  # fmt: skip
+    assert (got.track_total_colour, got.track_mean_colour) == ("purple", "gray40")
     with pytest.raises(SystemExit):
         p.parse_args(["station", "ISFS", "--track", "20260923",
                       "--track-station-colours", "ISFS"])  # fmt: skip
@@ -292,6 +297,38 @@ def test_with_colours_takes_a_stations_colour_the_others_keep_the_cycle() -> Non
     assert [tr.colour for tr in track.with_colours([a, b])] == ["blue", "red"]
     got = track.with_colours([a, b], {"svie": "darkgreen"})
     assert [tr.colour for tr in got] == ["darkgreen", "red"]
+
+
+def test_with_since_colours_sets_the_t_line_and_mean_arrow() -> None:
+    t, y = _series(move=(200.0, -120.0), seed=4)
+    a = track.station_track("ISFS", -23.1, 66.1, t, y, ONSET, PRE)
+    assert (a.total_colour, a.mean_colour) == (track.SINCE_GREY, track.SINCE_MEAN_COLOR)
+    (got,) = track.with_since_colours([a], "purple", "gray40")
+    assert (got.total_colour, got.mean_colour) == ("purple", "gray40")
+    (same,) = track.with_since_colours([a])
+    assert (same.total_colour, same.mean_colour) == (a.total_colour, a.mean_colour)
+    recent = dataclasses.replace(got, colour_recent=True)
+    entries = dict(track.legend_entries([recent], ONSET, 14))
+    assert any(c == "purple" and "moved" in k for k, c in entries.items())
+
+
+def test_mpl_colour_converts_gmt_colours() -> None:
+    assert track.mpl_colour("90/90/90") == "#5a5a5a"
+    assert track.mpl_colour("gray40") == "0.4"
+    assert track.mpl_colour("purple") == "purple"
+
+
+def test_station_installed_at_the_onset_zeroes_on_its_first_days() -> None:
+    # ISFS since its installation (BGÓ 2026-12-01): no day before the onset,
+    # the zero is the median of its first days, not the fit's offset
+    t, y = _series(move=(200.0, -120.0), days_after=400, seed=4)
+    keep = t >= track.yearf(ONSET) - 1.0 / 365.25  # its first day just before
+    t, y = t[keep], y[:, keep] + 50.0  # an offset the zero must take out
+    window = (ONSET, ONSET + dt.timedelta(days=400))
+    tr = track.station_track("ISFS", -23.1, 66.1, t, y, ONSET, window,
+                             keep_trend=True, keep_seasonal=True)  # fmt: skip
+    assert not tr.zero_extrapolated
+    assert abs(tr.north[0]) < 5.0 and abs(tr.east[0]) < 5.0
 
 
 def test_detrend_keep_line_removes_only_the_seasonal() -> None:
