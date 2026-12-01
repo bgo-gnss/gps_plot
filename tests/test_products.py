@@ -1015,6 +1015,11 @@ def test_track_captions_name_the_reference() -> None:
     )
     ts = products.track_series_caption("SVIE", keep)
     assert "árstíðasveifla fyrir x fjarlægð, leitni haldið" in ts
+    raw = [*keep, "--track-seasonal", "keep"]
+    assert "árstíðasveifla ekki fjarlægð" in products.map_caption("station", raw, "Svf")
+    assert "ekkert fjarlægt nema núllpunktur" in products.track_series_caption(
+        "SVIE", raw
+    )
 
 
 def test_run_product_and_area_take_lists_and_repeats() -> None:
