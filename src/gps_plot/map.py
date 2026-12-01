@@ -697,6 +697,14 @@ def _add_track_options(p: argparse.ArgumentParser) -> None:
         "onset, creep, shows, its rate in the legend)",
     )  # fmt: skip
     g.add_argument(
+        "--track-seasonal", choices=("remove", "keep"), default="remove",
+        help="the annual and semiannual fitted before the onset: remove them "
+        "(default) or keep them in the dots, on the reference stations too; "
+        "with --track-trend keep only the zero is removed, the raw series as "
+        "on a baseline (a short record cannot tell a slow creep from its "
+        "annual term)",
+    )  # fmt: skip
+    g.add_argument(
         "--track-up", action=argparse.BooleanOptionalAction, default=True,
         help="the vertical too (default; --no-track-up: horizontal only): "
         "each station's vertical as an arrow from it (up drawn north, down "
@@ -2366,6 +2374,7 @@ def _draw_tracks(
     before = max(args.track_before, track.SERIES_BEFORE_DAYS if series else 0)
     common_mode = args.track_common_mode == "subtract"
     keep_trend = args.track_trend == "keep"
+    keep_seasonal = args.track_seasonal == "keep"
     refs = [r.strip().upper() for r in (args.track_ref or "").split(",") if r.strip()]
     ref_name = (
         None if not refs else refs[0] if len(refs) == 1
@@ -2414,8 +2423,10 @@ def _draw_tracks(
         try:
             reference = (
                 horizontal[0]
-                if len(horizontal) == 1 and not keep_trend
-                else track.reference_mean(horizontal, pre, keep_trend=keep_trend)
+                if len(horizontal) == 1 and not (keep_trend or keep_seasonal)
+                else track.reference_mean(
+                    horizontal, pre, keep_trend=keep_trend, keep_seasonal=keep_seasonal
+                )  # fmt: skip
             )
         except ValueError as exc:
             parser.error(f"--track-ref: {exc}")
@@ -2423,8 +2434,9 @@ def _draw_tracks(
         ups = [track.up_series(t, y) for t, y in loaded]
         try:
             up_reference = (
-                ups[0] if len(ups) == 1 and not keep_trend
-                else track.reference_mean(ups, pre, keep_trend=keep_trend)
+                ups[0] if len(ups) == 1 and not (keep_trend or keep_seasonal)
+                else track.reference_mean(ups, pre, keep_trend=keep_trend,
+                                          keep_seasonal=keep_seasonal)
             )  # fmt: skip
         except ValueError as exc:
             print(f"--track-ref: no vertical reference ({exc}): no vertical",
@@ -2441,6 +2453,7 @@ def _draw_tracks(
                 before_days=before, recent_days=args.track_recent,
                 reference=reference, keep_trend=keep_trend,
                 up_reference=up_reference, status_days=status_days,
+                keep_seasonal=keep_seasonal,
             ))  # fmt: skip
         except (ValueError, OSError) as exc:
             dropped.append(f"{c.marker}: {exc}")
@@ -2499,13 +2512,15 @@ def _draw_tracks(
             tracks, onset=onset, event=label, window_days=status_days,
             frame=args.track_frame, common_mode=common_mode,
             keep_trend=keep_trend, reference=ref_info or None,
+            keep_seasonal=keep_seasonal,
         )  # fmt: skip
     picked = [tr for tr in tracks if tr.marker in series]
     return drawn, [
         (tr.marker, track.series_figure(
             tr, onset, recent_days=args.track_recent, before_days=args.track_before,
             days_range=span, cmap=args.track_cmap, common_mode=common_mode,
-            reference=ref_name, keep_trend=keep_trend))
+            reference=ref_name, keep_trend=keep_trend,
+            keep_seasonal=keep_seasonal))
         for tr in picked
     ], zoom, status  # fmt: skip
 

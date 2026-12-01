@@ -421,12 +421,17 @@ def detrend(
     pre: npt.NDArray[np.bool_],
     *,
     keep_line: bool = False,
+    keep_seasonal: bool = False,
 ) -> tuple[FloatArray, FloatArray]:
     """``y`` (2, N) minus the line + annual + semiannual fitted on ``pre``;
     and the per-component scatter of the fit [same unit]. ``keep_line``:
     the line is fitted with the seasonal (a seasonal fitted without it
     would be biased) but only the seasonal and the offset are removed, so
-    the motion before the onset stays in."""
+    the motion before the onset stays in. ``keep_seasonal``: the annual and
+    semiannual are fitted (the scatter is the same) but stay in the
+    series; with ``keep_line`` too only the offset is removed, the raw
+    series as a baseline shows it (BGÓ 2026-12-01, ISFS: one year of data
+    cannot tell a slow creep from its annual term)."""
     if int(pre.sum()) < MIN_PRE_DAYS:
         raise ValueError(
             f"{int(pre.sum())} days in the trend window (< {MIN_PRE_DAYS})"
@@ -437,9 +442,12 @@ def detrend(
     for c in range(y.shape[0]):
         m, *_ = np.linalg.lstsq(g[pre], y[c, pre], rcond=None)
         rms[c] = float(np.std(y[c, pre] - g[pre] @ m))
-        if keep_line:
+        if keep_line or keep_seasonal:
             m = m.copy()
+        if keep_line:
             m[1] = 0.0
+        if keep_seasonal:
+            m[2:] = 0.0
         r[c] = y[c] - g @ m
     return r, rms
 
@@ -631,6 +639,7 @@ def reference_mean(
     pre: tuple[dt.date, dt.date],
     *,
     keep_trend: bool = False,
+    keep_seasonal: bool = False,
 ) -> tuple[FloatArray, FloatArray]:
     """One reference from several stations: each one's trend and seasonal
     (fitted on ``pre``) removed, then their weighted mean per day (weights
@@ -639,13 +648,15 @@ def reference_mean(
     translation only: one station's own wander (a bad day, a local
     motion) moves the reference by its share, not wholly. ``keep_trend``:
     only the seasonal removed (:func:`detrend` ``keep_line``), so the
-    mean carries the stations' common motion, the local frame."""
+    mean carries the stations' common motion, the local frame.
+    ``keep_seasonal``: their seasonal stays in (:func:`detrend`)."""
     if not series:
         raise ValueError("no reference stations")
     a, b = yearf(pre[0]), yearf(pre[1])
     days, values, weights = [], [], []
     for t, y in series:
-        r, rms = detrend(t, y, (t >= a) & (t < b), keep_line=keep_trend)
+        r, rms = detrend(t, y, (t >= a) & (t < b), keep_line=keep_trend,
+                         keep_seasonal=keep_seasonal)  # fmt: skip
         days.append(day_key(t))
         values.append(r)
         weights.append(1.0 / np.maximum(rms, 1e-3) ** 2)
@@ -792,15 +803,18 @@ def station_track(
     recent_days: int = RECENT_DAYS,
     keep_trend: bool = False,
     status_days: int | None = None,
+    keep_seasonal: bool = False,
 ) -> Track:
     """A station's :class:`Track` from its horizontal series ``y`` (N, E)
     [mm] at epochs ``t`` [fractional years, finite]. ``keep_trend``: only
     the seasonal before the onset removed, its trend kept and measured
     (:attr:`Track.before`). ``status_days``: also the rate over that
-    window (:attr:`Track.status`, as :attr:`Track.recent`)."""
+    window (:attr:`Track.status`, as :attr:`Track.recent`).
+    ``keep_seasonal``: the seasonal stays in the dots (:func:`detrend`);
+    the noise and the rates' σ still come from the full fit."""
     t_on = yearf(onset)
     in_pre = (t >= yearf(pre[0])) & (t < yearf(pre[1]))
-    r, rms = detrend(t, y, in_pre, keep_line=keep_trend)
+    r, rms = detrend(t, y, in_pre, keep_line=keep_trend, keep_seasonal=keep_seasonal)
     before = pre_rate(t, y, in_pre) if keep_trend else None
     near = (t >= t_on - ZERO_DAYS / YEAR) & (t < t_on)
     n_near = int(near.sum())
@@ -814,7 +828,7 @@ def station_track(
     shown = t >= t_on - before_days / YEAR
     if not shown.any() or t[-1] < t_on:
         raise ValueError(f"no data since {onset:%Y-%m-%d}")
-    resid = detrend(t, y, in_pre)[0] if keep_trend else r
+    resid = detrend(t, y, in_pre)[0] if keep_trend or keep_seasonal else r
     rho = ne_corr(resid, in_pre)
     since = scaled(
         line_rate(t, r, t_on, float(t[-1]), rms),
@@ -860,6 +874,7 @@ def vertical_track(
     recent_days: int = RECENT_DAYS,
     keep_trend: bool = False,
     status_days: int | None = None,
+    keep_seasonal: bool = False,
 ) -> Vertical:
     """A station's :class:`Vertical` from its Up ``u`` (1, N) [mm] at epochs
     ``t``: as :func:`station_track` does the horizontal (trend and seasonal
@@ -867,7 +882,7 @@ def vertical_track(
     the trend carried across a gap, rates with the noise wander)."""
     t_on = yearf(onset)
     in_pre = (t >= yearf(pre[0])) & (t < yearf(pre[1]))
-    r, rms = detrend(t, u, in_pre, keep_line=keep_trend)
+    r, rms = detrend(t, u, in_pre, keep_line=keep_trend, keep_seasonal=keep_seasonal)
     before = pre_rates(t, u, in_pre)[0] if keep_trend else None
     near = (t >= t_on - ZERO_DAYS / YEAR) & (t < t_on)
     n_near = int(near.sum())
@@ -881,7 +896,7 @@ def vertical_track(
     shown = t >= t_on - before_days / YEAR
     if not shown.any() or t[-1] < t_on:
         raise ValueError(f"no Up since {onset:%Y-%m-%d}")
-    resid = detrend(t, u, in_pre)[0] if keep_trend else r
+    resid = detrend(t, u, in_pre)[0] if keep_trend or keep_seasonal else r
 
     span = recent_span(t, t_on, recent_days)
 
@@ -974,6 +989,7 @@ def load_track(
     up_reference: tuple[FloatArray, FloatArray] | None = None,
     vertical: bool = True,
     status_days: int | None = None,
+    keep_seasonal: bool = False,
 ) -> Track:
     """Read a station (:func:`load_series`) and make its track; with
     ``reference`` (another station's ``load_series``) relative to it. With
@@ -987,7 +1003,8 @@ def load_track(
               else (t, y[:2]))  # fmt: skip
     tr = station_track(marker, lon, lat, th, yh, onset, pre,
                        before_days=before_days, recent_days=recent_days,
-                       keep_trend=keep_trend, status_days=status_days)  # fmt: skip
+                       keep_trend=keep_trend, status_days=status_days,
+                       keep_seasonal=keep_seasonal)  # fmt: skip
     if not vertical or (reference is not None and up_reference is None):
         return tr
     tu, u = up_series(t, y)
@@ -996,7 +1013,8 @@ def load_track(
     try:
         vt = vertical_track(tu, u, onset, pre, before_days=before_days,
                             recent_days=recent_days, keep_trend=keep_trend,
-                            status_days=status_days)  # fmt: skip
+                            status_days=status_days,
+                            keep_seasonal=keep_seasonal)  # fmt: skip
     except ValueError:
         return tr
     return dataclasses.replace(tr, vertical=vt)
@@ -2069,6 +2087,7 @@ def series_figure(
     common_mode: bool = True,
     reference: str | None = None,
     keep_trend: bool = False,
+    keep_seasonal: bool = False,
 ) -> Any:
     """A station's track as a time series: North and East (the trend and
     seasonal before the onset removed, zero at the onset, as on the map),
@@ -2152,8 +2171,13 @@ def series_figure(
         fig.colorbar(dots, ax=axes, label=f"days since {onset:%d.%m.%Y}",
                      shrink=0.6, aspect=30)  # fmt: skip
     rel = f" relative to {reference}" if reference else ""
-    removed = ("seasonal before the onset removed, its trend kept" if keep_trend
-               else "trend and seasonal before the onset removed")  # fmt: skip
+    removed = (
+        "nothing removed but the zero (trend and seasonal kept)"
+        if keep_trend and keep_seasonal
+        else "trend before the onset removed, seasonal kept" if keep_seasonal
+        else "seasonal before the onset removed, its trend kept" if keep_trend
+        else "trend and seasonal before the onset removed"
+    )  # fmt: skip
     # two lines: a long reference name must not run off the figure
     what = "motion" if vt is not None else "horizontal motion"
     fig.suptitle(f"{tr.marker}: {what}{rel}\n{removed}", fontsize=12)
