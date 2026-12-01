@@ -242,7 +242,8 @@ def stack_figure(
         axes[0].plot(
             [], [], linestyle="none", marker="o", markersize=5.0,
             markerfacecolor="0.6", markeredgecolor="black",
-            markeredgewidth=1.6, label="outlier (filled: its series' colour)",
+            markeredgewidth=1.6,
+            label="outlier, removed (filled: its series' colour)",
         )  # fmt: skip
     # icing/snow and network days: the class's colour, edged in the series'
     # colour (which station it was), as gpsplot ts draws them

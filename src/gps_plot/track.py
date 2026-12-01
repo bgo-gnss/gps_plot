@@ -94,6 +94,8 @@ SINCE_MEAN_COLOR = "black"
 #: ``--track-legend short``: the movement's number past the T line's end
 TOTAL_LABEL_FONT = "7p,Helvetica-Bold"
 TOTAL_LABEL_GAP_CM = 0.12
+TOTAL_LABEL_FILL = "white@35"
+TOTAL_LABEL_CLEARANCE = "0.04c/0.02c"
 #: recent mode: a recent rate's arrow only above this many σ (its numbers
 #: are in the legend either way)
 RECENT_SIGMA = 2.0
@@ -1575,7 +1577,10 @@ def draw_total_labels(
         lon = region[0] + cx * deg_per_cm
         lat = region[2] + cy * deg_per_cm * math.cos(math.radians(tr.lat))
         font = f"{TOTAL_LABEL_FONT},{tr.total_colour}"
-        fig.text(x=lon, y=lat, text=text, justify="CM", font=font)
+        # on a half-transparent white box, readable over dots and hillshade
+        # (BGÓ 2026-12-01)
+        fig.text(x=lon, y=lat, text=text, justify="CM", font=font,
+                 fill=TOTAL_LABEL_FILL, clearance=TOTAL_LABEL_CLEARANCE)  # fmt: skip
         out.append((lon, lat, text, font))
     return out
 
