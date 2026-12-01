@@ -91,6 +91,9 @@ SINCE_GREY_END = "+et"
 SINCE_GREY_PEN = "1.4p"
 #: recent mode: the mean velocity since the onset, an arrow under the T line
 SINCE_MEAN_COLOR = "black"
+#: ``--track-legend short``: the movement's number past the T line's end
+TOTAL_LABEL_FONT = "7p,Helvetica-Bold"
+TOTAL_LABEL_GAP_CM = 0.12
 #: recent mode: a recent rate's arrow only above this many σ (its numbers
 #: are in the legend either way)
 RECENT_SIGMA = 2.0
@@ -1486,6 +1489,32 @@ def up_vector(tr: Track) -> tuple[float, float, bool] | None:
     return vt.end, vt.end_sigma, False
 
 
+def draw_total_labels(
+    fig: Any,
+    tracks: Sequence[Track],
+    *,
+    region: Sequence[float],
+    width_cm: float,
+    cm_per_mm: float,
+) -> None:
+    """Each track's movement since the onset [mm] written past its T line's
+    end in the T line's colour (``--track-legend short``: the numbers on the
+    map, not a legend line per station; BGÓ 2026-12-01, the SEY map)."""
+    deg_per_cm = (region[1] - region[0]) / width_cm
+    for tr in tracks:
+        n, e = tr.end
+        moved = math.hypot(n, e)
+        tip = max(moved * cm_per_mm, 0.0) + TOTAL_LABEL_GAP_CM
+        az = math.atan2(e, n)
+        x = tr.lon + tip * math.sin(az) * deg_per_cm
+        y = tr.lat + tip * math.cos(az) * deg_per_cm * math.cos(math.radians(tr.lat))
+        justify = (
+            "L" if math.sin(az) > 0.3 else "R" if math.sin(az) < -0.3 else "C"
+        ) + ("B" if math.cos(az) > 0.3 else "T" if math.cos(az) < -0.3 else "M")
+        fig.text(x=x, y=y, text=f"{moved:.0f}", justify=justify,
+                 font=f"{TOTAL_LABEL_FONT},{tr.total_colour}")  # fmt: skip
+
+
 def draw_up_arrows(
     fig: Any,
     tracks: Sequence[Track],
@@ -1587,6 +1616,7 @@ def draw_track_marks(
     deg_per_cm: float | None = None,
     colour_lo: float | None = None,
     colour_top: float = 0.0,
+    total_labels: bool = False,
 ) -> tuple[FloatArray, FloatArray]:
     """The dotted paths, the dots (coloured by ``cpt``, else the current
     CPT; with ``colour_lo`` [days] the older ones white; the colour
@@ -1718,6 +1748,9 @@ def draw_track_marks(
                 tips_x.append(v.lon + v.east * cm_per_mm * deg_per_cm)
                 tips_y.append(v.lat + v.north * cm_per_mm * deg_per_cm
                               * math.cos(math.radians(v.lat)))  # fmt: skip
+        if total_labels and region is not None and width_cm:
+            draw_total_labels(fig, shifted, region=region, width_cm=width_cm,
+                              cm_per_mm=cm_per_mm)  # fmt: skip
     few = [tr for tr in tracks if tr.shown and tr.since is None and tr.n_after > 0]
     if arrows and few and cm_per_mm:
         disp = []
@@ -1775,6 +1808,7 @@ def draw_tracks(
     up: bool = True,
     keys: Sequence[tuple[str, str]] = (),
     arrow_fit: str = "drawn",
+    short_legend: bool = False,
 ) -> Drawn:
     """Draw the tracks, arrows, legend and colour bar on ``fig``.
 
@@ -1813,6 +1847,7 @@ def draw_tracks(
         cm_per_mm=m_per_mm / (km_per_cm(region, width) * 1000.0),
         up=up, deg_per_cm=(region[1] - region[0]) / width,
         colour_lo=lo if open_days > 0 and tracks else None, colour_top=shift,
+        total_labels=short_legend,
     )  # fmt: skip
     if tracks:
         # small, inside the upper right, on a white box (BGÓ 2026-10-28)
@@ -1859,7 +1894,21 @@ def draw_tracks(
     ):
         entries = [(recent_key(recent_days, tracks, onset), RECENT_COLOR), *entries]
     t_key = arrow_note = None
-    if arrows and recent_mode:  # icons, not a line of text (BGÓ 2026-11-08)
+    short = short_legend and arrows and bool(recent_mode)
+    if short:  # the keys only, the numbers on the map (BGÓ 2026-12-01, SEY)
+        keyed = {id(tr) for tr in recent_mode}
+        others = [tr for tr in tracks if id(tr) not in keyed]
+        entries = legend_entries(others, onset, recent_days, up=up) if others else []
+        t_key = f"movement since {onset:%d.%m.%Y}, mm at its end"
+        arrow_note = (f"mean velocity since {onset:%d.%m.%Y}" if arrow_fit == "mean"
+                      else f"last {recent_days} days")  # fmt: skip
+        none = not any(tr.recent_shown for tr in recent_mode)
+        colour = ref_arrow_colour(recent_mode)
+        entries = [*entries, (
+            f"{colour if colour != 'black' else 'coloured'} arrows: last "
+            f"{recent_days} days, only above the noise ({RECENT_SIGMA:g} σ)"
+            + ("; none now" if none else ""), colour)]  # fmt: skip
+    elif arrows and recent_mode:  # icons, not a line of text (BGÓ 2026-11-08)
         t_key = f"movement since {onset:%d.%m.%Y}"
         arrow_note = None if arrow_fit == "mean" else f"last {recent_days} days"
         if any(not tr.recent_shown or (tr.vertical is not None and up
@@ -2089,13 +2138,16 @@ def trimmed(tr: Track, before_days: int) -> Track:
 
 
 def moved_rate(mm: float, sigma: float, days: FloatArray, count: int
-               ) -> tuple[float, float, float]:  # fmt: skip
+               ) -> tuple[float, float, float, float]:  # fmt: skip
     """The rate the displacement since the onset amounts to: ``mm`` (the
-    mean of the newest ``count`` days, σ ``sigma``) over the time to those
-    days → ``(mean day, rate, σ)`` [days, mm/yr]."""
+    mean of the newest ``count`` days, σ ``sigma``) over the time from the
+    onset, or from a station's first day when it was installed after it
+    (BGÓ 2026-12-01, SEY1/SEY9 against SEY's 28.03.2021), to those days →
+    ``(first day, mean day, rate, σ)`` [days, mm/yr]."""
     day = float(np.mean(days[-max(count, 1) :]))
-    years = max(day, 1.0) / YEAR
-    return day, mm / years, sigma / years
+    start = max(float(days[0]), 0.0) if days.size else 0.0
+    years = max(day - start, 1.0) / YEAR
+    return start, day, mm / years, sigma / years
 
 
 def _series_dots(ax: Any, when: list[dt.datetime], y: FloatArray,
@@ -2144,10 +2196,11 @@ def _up_panel(ax: Any, vt: Vertical, onset: dt.date, t0: dt.datetime, lo: float,
     ax.axvline(t0, color="0.3", lw=0.8, ls="--", zorder=0)
     text = []
     if recent_mode and vt.n_after:  # the displacement's rate: grey dashed
-        day, v, sv = moved_rate(vt.end, vt.end_sigma, vt.days, vt.end_count)
-        ax.plot([t0, t0 + dt.timedelta(days=day)], [0.0, vt.end], color=total,
-                lw=2, ls="--", zorder=4)  # fmt: skip
-        text.append((f"since {onset:%d.%m}: moved {vt.end:+.0f} ± "
+        first, day, v, sv = moved_rate(vt.end, vt.end_sigma, vt.days, vt.end_count)
+        since = onset + dt.timedelta(days=round(first))
+        ax.plot([t0 + dt.timedelta(days=first), t0 + dt.timedelta(days=day)],
+                [0.0, vt.end], color=total, lw=2, ls="--", zorder=4)  # fmt: skip
+        text.append((f"since {since:%d.%m.%Y}: moved {vt.end:+.0f} ± "
                      f"{vt.end_sigma:.0f} mm = {v:.0f} ± {sv:.0f} mm/yr",
                      total))  # fmt: skip
     lines = (
@@ -2231,10 +2284,11 @@ def series_figure(
         if recent_mode and tr.n_after:
             end = tr.end[comp]
             sigma = tr.end_sigmas[comp]
-            day, v, sv = moved_rate(end, sigma, tr.days, tr.end_count)
-            ax.plot([t0, t0 + dt.timedelta(days=day)], [0.0, end], color=total,
-                    lw=2, ls="--", zorder=4)  # fmt: skip
-            text.append((f"since {onset:%d.%m}: moved {end:+.0f} ± {sigma:.0f} mm "
+            first, day, v, sv = moved_rate(end, sigma, tr.days, tr.end_count)
+            since = onset + dt.timedelta(days=round(first))
+            ax.plot([t0 + dt.timedelta(days=first), t0 + dt.timedelta(days=day)],
+                    [0.0, end], color=total, lw=2, ls="--", zorder=4)  # fmt: skip
+            text.append((f"since {since:%d.%m.%Y}: moved {end:+.0f} ± {sigma:.0f} mm "
                          f"= {v:.0f} ± {sv:.0f} mm/yr", total))  # fmt: skip
         for rate, color, first, label in rates:
             if rate is None:

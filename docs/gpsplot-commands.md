@@ -103,7 +103,11 @@ zero window or after the onset (`--track 20251029`, ISFS's installation) is
 zeroed on the median of its first `ZERO_DAYS`. `--track-arrow-fit mean` scales the arrows on the
 mean velocity since the onset (the legend arrow black, no "last N days"), the
 14-day arrow above 2 σ on that scale. The track series have no colour bar
-(BGÓ 2026-12-01): the map's says what the dot colours mean.
+(BGÓ 2026-12-01): the map's says what the dot colours mean. `--track-legend short` (many
+stations, the SEY map): the keys only (the T line "mm at its end", the mean
+arrow, the 14-day arrows above 2 σ), each station's movement [mm] written at
+its T line's end. A station installed after the onset draws its series' mean
+line and rate from its own first day.
 Area layers for any map: `--layers volcanic` (FutureVolc swarms, central
 volcanoes named, caldera rims) and `rural` (IS 50V main + local roads,
 building points, farm names; `vector/build_09_is50v.sh`); overlapping
