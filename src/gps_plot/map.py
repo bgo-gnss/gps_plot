@@ -687,6 +687,12 @@ def _add_track_options(p: argparse.ArgumentParser) -> None:
         f"{track.ARROW_CM} cm)",
     )  # fmt: skip
     g.add_argument(
+        "--track-arrow-fit", choices=("drawn", "mean"), default="drawn",
+        help="--track-colours recent: drawn (default): the arrows' scale "
+        "fitted to every arrow drawn; mean: to the mean velocity since the "
+        "onset, the recent arrow (above 2 sigma) on the same scale",
+    )  # fmt: skip
+    g.add_argument(
         "--no-track-arrows", dest="track_arrows", action="store_false",
         help="dots only: no rate arrows (the numbers stay in the legend)",
     )  # fmt: skip
@@ -2519,6 +2525,7 @@ def _draw_tracks(
         recent_days=args.track_recent, m_per_mm=args.track_scale,
         arrows=args.track_arrows,
         arrow_scale=(args.track_arrow_scale / 100 if args.track_arrow_scale else None),
+        arrow_fit=args.track_arrow_fit,
         cmap=args.track_cmap, legend_floor_cm=floor,
         path_days=args.track_path_days,
         note=f"motion relative to {ref_name}" if ref_name else None,

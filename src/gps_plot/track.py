@@ -1365,12 +1365,22 @@ def ref_label(ref_mm_yr: float, daily: bool) -> str:
 
 
 def drawn_rates(
-    tracks: Sequence[Track],
+    tracks: Sequence[Track], mean_only: bool = False
 ) -> list[tuple[float, float, float, float, float]]:
     """``(lon, lat, east, north, σ)`` [mm/yr] of every rate arrow
     :func:`draw_track_marks` draws, the vertical drawn north (up) or south:
     in recent mode the recent rates above :data:`RECENT_SIGMA`, else the
-    rates since the onset, the recent ones and those before it."""
+    rates since the onset, the recent ones and those before it.
+    ``mean_only``: in recent mode the mean velocities since the onset only
+    (none: as without it)."""
+    if mean_only:
+        means = [(tr.lon, tr.lat, tr.since.east, tr.since.north,
+                  max(tr.since.sigma_east, tr.since.sigma_north))
+                 for tr in tracks
+                 if tr.shown and tr.moved and tr.colour_recent and tr.since_shown
+                 and tr.since is not None]  # fmt: skip
+        if means:
+            return means
     out = []
     for tr in tracks:
         if not (tr.shown and tr.moved and tr.since is not None):
@@ -1431,6 +1441,7 @@ def arrow_scale_of(
     *,
     region: Sequence[float] | None = None,
     width_cm: float | None = None,
+    mean_only: bool = False,
 ) -> tuple[float, float]:
     """``(cm per mm/yr, round reference [mm/yr])``: the longest drawn arrow
     (:func:`drawn_rates`) ``length_cm`` long; with the map's ``region`` and
@@ -1439,7 +1450,7 @@ def arrow_scale_of(
     :data:`MIN_ARROW_CM` for the longest). The reference is a 1-2-5
     number, in mm/d in the monitoring look (:func:`per_day`), here
     returned in mm/yr."""
-    rates = drawn_rates(tracks)
+    rates = drawn_rates(tracks, mean_only)
     if not rates:
         return 0.01, 100.0
     fastest = max(math.hypot(e, n) for _, _, e, n, _ in rates)
@@ -1763,13 +1774,15 @@ def draw_tracks(
     note: str | None = None,
     up: bool = True,
     keys: Sequence[tuple[str, str]] = (),
+    arrow_fit: str = "drawn",
 ) -> Drawn:
     """Draw the tracks, arrows, legend and colour bar on ``fig``.
 
-    The legend sits in the lower left, its foot ``legend_floor_cm`` above the
-    map's bottom edge (clear of the longitude annotations). The colour scale
-    is kept in a file (:attr:`Drawn.cpt`): a GMT inset does not see the
-    figure's current CPT, and the zoom inset colours its dots alike.
+    ``arrow_fit`` (``--track-arrow-fit``): ``mean`` fits the arrows' scale
+    to the mean velocity arrows since the onset, the recent arrow above 2 σ
+    on the same scale (BGÓ 2026-12-01: the scale shows the whole motion;
+    a fast recent arrow may reach past the frame); ``drawn`` (default) to
+    every arrow drawn.
     """
     from gps_plot import maps
 
@@ -1780,7 +1793,8 @@ def draw_tracks(
     if m_per_mm != auto_m:
         far = TRACK_CM * km_per_cm(region, width) * 1000.0 / m_per_mm
         dot_ref = nice(max(far / 2, 0.5))
-    auto_scale, ref = arrow_scale_of(tracks, region=region, width_cm=width)
+    auto_scale, ref = arrow_scale_of(tracks, region=region, width_cm=width,
+                                     mean_only=arrow_fit == "mean")  # fmt: skip
     scale = arrow_scale or auto_scale
 
     boxes: list[tuple[float, float, float, float]] = []
@@ -1847,7 +1861,7 @@ def draw_tracks(
     t_key = arrow_note = None
     if arrows and recent_mode:  # icons, not a line of text (BGÓ 2026-11-08)
         t_key = f"movement since {onset:%d.%m.%Y}"
-        arrow_note = f"last {recent_days} days"
+        arrow_note = None if arrow_fit == "mean" else f"last {recent_days} days"
         if any(not tr.recent_shown or (tr.vertical is not None and up
                                        and not tr.up_recent_shown)
                for tr in recent_mode):  # fmt: skip
@@ -1867,7 +1881,8 @@ def draw_tracks(
         arrow_scale=scale, dot_ref=dot_ref, m_per_mm=m_per_mm,
         floor_cm=legend_floor_cm, t_key=t_key, arrow_note=arrow_note,
         t_colour=recent_mode[0].total_colour if recent_mode else SINCE_GREY,
-        arrow_colour=ref_arrow_colour(recent_mode),
+        arrow_colour=SINCE_MEAN_COLOR if arrow_fit == "mean"
+        else ref_arrow_colour(recent_mode),
         newest=None if recent_mode else newest_day(tracks), daily=per_day(tracks),
     )  # fmt: skip
     boxes.append((0.0, right, 0.0, top))
@@ -2207,11 +2222,10 @@ def series_figure(
               (tr.recent, RECENT_COLOR, float(tr.days[-1]) - tr.recent_window,
                f"last {tr.recent_window:.0f} days"))
     )  # fmt: skip
-    dots: Any = None  # set in the loop below (always: two component axes)
     for comp, (ax, name) in enumerate(zip(axes[:2], ("North", "East"), strict=True)):
         y = (tr.north, tr.east)[comp]
         ax.plot(when, y, color="0.6", lw=0.5, ls=":", zorder=1)
-        dots = _series_dots(ax, when, y, tr.days, on_map, lo, hi, cmap, open_days)
+        _series_dots(ax, when, y, tr.days, on_map, lo, hi, cmap, open_days)
         ax.axvline(t0, color="0.3", lw=0.8, ls="--", zorder=0)
         text = []
         if recent_mode and tr.n_after:
@@ -2246,19 +2260,8 @@ def series_figure(
     if vt is not None:
         _up_panel(axes[2], vt, onset, t0, lo, hi, before_days, recent_days, cmap,
                   tr.colour, recent_mode, open_days, total)  # fmt: skip
-    if open_days > 0:  # as the map: the last N days, open dots before them
-        from matplotlib import cm as mpl_cm, colors as mpl_colors
-
-        newest = onset + dt.timedelta(days=round(hi))
-        fig.colorbar(
-            mpl_cm.ScalarMappable(norm=mpl_colors.Normalize(lo - hi, 0.0), cmap=cmap),
-            ax=axes, shrink=0.6, aspect=30,
-            label=f"last {open_days:g} days (days before {newest:%d.%m.%Y}); "
-            f"open: since {onset:%d.%m.%Y} until {open_days:g} days ago",
-        )  # fmt: skip
-    else:
-        fig.colorbar(dots, ax=axes, label=f"days since {onset:%d.%m.%Y}",
-                     shrink=0.6, aspect=30)  # fmt: skip
+    # no colour bar (BGÓ 2026-12-01): the series' dots are coloured as the
+    # map's, whose colour bar says what they mean; the time axis says it here
     rel = f" relative to {reference}" if reference else ""
     removed = (
         "nothing removed but the zero (trend and seasonal kept)"
