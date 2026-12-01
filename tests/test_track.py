@@ -314,8 +314,9 @@ def test_with_since_colours_sets_the_t_line_and_mean_arrow() -> None:
 
 def test_mpl_colour_converts_gmt_colours() -> None:
     assert track.mpl_colour("90/90/90") == "#5a5a5a"
+    assert track.mpl_colour("purple") == "#a020f0"  # GMT's, not CSS's #800080
     assert track.mpl_colour("gray40") == "0.4"
-    assert track.mpl_colour("purple") == "purple"
+    assert track.mpl_colour("red") == "red"
 
 
 def test_station_installed_at_the_onset_zeroes_on_its_first_days() -> None:
@@ -329,6 +330,17 @@ def test_station_installed_at_the_onset_zeroes_on_its_first_days() -> None:
                              keep_trend=True, keep_seasonal=True)  # fmt: skip
     assert not tr.zero_extrapolated
     assert abs(tr.north[0]) < 5.0 and abs(tr.east[0]) < 5.0
+
+
+def test_ref_arrow_takes_the_stations_shared_colour() -> None:
+    t, y = _series(move=(200.0, -120.0), seed=4)
+    a = track.station_track("ISFS", -23.1, 66.1, t, y, ONSET, PRE)
+    red = dataclasses.replace(a, colour="red")
+    assert track.ref_arrow_colour([red]) == "red"
+    assert (
+        track.ref_arrow_colour([red, dataclasses.replace(a, colour="blue")]) == "black"
+    )
+    assert track.ref_arrow_colour([]) == "black"
 
 
 def test_detrend_keep_line_removes_only_the_seasonal() -> None:
