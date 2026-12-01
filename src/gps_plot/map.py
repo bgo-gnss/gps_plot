@@ -2619,8 +2619,12 @@ def _run_station(
     zoomed = _in_inset(args, stations, maps)
     zoom_style = _unlabel_inset(style, args)
     avoid = maps.overlay_label_points(style.get("overlays", ()))
+    # the short track legend writes numbers on the map: the names after
+    # them, keeping off them (BGÓ 2026-12-01, SEY1's "5" on its name)
+    late_names = bool(labels and getattr(args, "track", None)
+                      and getattr(args, "track_legend", "full") == "short")  # fmt: skip
     fig = maps.station_map(
-        stations, labels=labels, markers=args.markers,
+        stations, labels=labels and not late_names, markers=args.markers,
         unlabelled={c.marker for c in zoomed}, **zoom_style,
     )  # fmt: skip
 
@@ -2640,6 +2644,15 @@ def _run_station(
         drawn, series, zoom_tracks, status = _draw_tracks(
             fig, args, parser, config, style, stations, maps
         )
+        if late_names:
+            rj = maps.map_rj(style.get("region") or tuple(fig.region),
+                             style.get("projection", maps.DEFAULT_PROJECTION))  # fmt: skip
+            maps._draw_station_labels(
+                fig, stations, {c.marker for c in zoomed},
+                style.get("label_font", maps.DEFAULT_LABEL_FONT),
+                style.get("label_offset", maps.DEFAULT_LABEL_OFFSET),
+                rj, [*avoid, *drawn.labels],
+            )  # fmt: skip
 
         def zoom_draw(f: Any, rj: str) -> None:  # the stations, then tracks
             zoom_symbols(f, rj)
