@@ -100,7 +100,10 @@ line and its series line (purple as the velocity map's `--total`),
 than `--track-colour-days` are white. `--track-seasonal keep` with
 `--track-trend keep` removes only the zero. A station installed within the
 zero window or after the onset (`--track 20251029`, ISFS's installation) is
-zeroed on the median of its first `ZERO_DAYS`.
+zeroed on the median of its first `ZERO_DAYS`. `--track-arrow-fit mean` scales the arrows on the
+mean velocity since the onset (the legend arrow black, no "last N days"), the
+14-day arrow above 2 σ on that scale. The track series have no colour bar
+(BGÓ 2026-12-01): the map's says what the dot colours mean.
 Area layers for any map: `--layers volcanic` (FutureVolc swarms, central
 volcanoes named, caldera rims) and `rural` (IS 50V main + local roads,
 building points, farm names; `vector/build_09_is50v.sh`); overlapping

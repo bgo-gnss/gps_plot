@@ -140,6 +140,11 @@ def test_cli_track_options_and_onset(tmp_path) -> None:
                         "--track-total-colour", "purple",
                         "--track-mean-colour", "gray40"])  # fmt: skip
     assert (got.track_total_colour, got.track_mean_colour) == ("purple", "gray40")
+    assert args.track_arrow_fit == "drawn"
+    got = p.parse_args(
+        ["station", "ISFS", "--track", "20251029", "--track-arrow-fit", "mean"]
+    )
+    assert got.track_arrow_fit == "mean"
     with pytest.raises(SystemExit):
         p.parse_args(["station", "ISFS", "--track", "20260923",
                       "--track-station-colours", "ISFS"])  # fmt: skip
@@ -181,6 +186,8 @@ def test_trimmed_keeps_the_rates_and_the_series_lines_match_them() -> None:
     fig = track.series_figure(tr, ONSET, before_days=30)
     texts = [t.get_text() for ax in fig.axes[:2] for t in ax.texts]
     assert any(f"v = {tr.since.north:.0f} ±" in x for x in texts)
+    # no colour bar (BGÓ 2026-12-01): only the component panels
+    assert len(fig.axes) == (3 if tr.vertical else 2)
 
 
 def test_running_median_smooths_a_spike_and_keeps_the_ends() -> None:
@@ -341,6 +348,21 @@ def test_ref_arrow_takes_the_stations_shared_colour() -> None:
         track.ref_arrow_colour([red, dataclasses.replace(a, colour="blue")]) == "black"
     )
     assert track.ref_arrow_colour([]) == "black"
+
+
+def test_arrow_scale_fitted_to_the_mean_keeps_the_recent_on_it() -> None:
+    t, y = _series(move=(200.0, -120.0), seed=4)
+    tr = track.station_track("ISFS", -23.1, 66.1, t, y, ONSET, PRE)
+    tr = dataclasses.replace(tr, colour_recent=True)
+    assert tr.since_shown and tr.since is not None
+    fast = dataclasses.replace(
+        tr, recent=dataclasses.replace(tr.since, east=10 * tr.since.east,
+                                       north=10 * tr.since.north),
+        recent_loo=None)  # fmt: skip
+    mean_scale, _ = track.arrow_scale_of([fast], mean_only=True)
+    assert mean_scale == pytest.approx(track.ARROW_CM / tr.since.speed)
+    if fast.recent_shown:  # the default fits the faster recent arrow
+        assert track.arrow_scale_of([fast])[0] < mean_scale
 
 
 def test_detrend_keep_line_removes_only_the_seasonal() -> None:
