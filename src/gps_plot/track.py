@@ -818,7 +818,10 @@ def station_track(
     t_on = yearf(onset)
     in_pre = (t >= yearf(pre[0])) & (t < yearf(pre[1]))
     r, rms = detrend(t, y, in_pre, keep_line=keep_trend, keep_seasonal=keep_seasonal)
-    before = pre_rate(t, y, in_pre) if keep_trend else None
+    # the rate before the onset only when the window is before it: a window
+    # reaching past the onset (a station younger than it, ISFS) would draw
+    # the rate since the onset again, grey (BGÓ 2026-12-01)
+    before = pre_rate(t, y, in_pre) if keep_trend and pre[1] <= onset else None
     near = (t >= t_on - ZERO_DAYS / YEAR) & (t < t_on)
     n_near = int(near.sum())
     if n_near >= 3:
@@ -886,7 +889,8 @@ def vertical_track(
     t_on = yearf(onset)
     in_pre = (t >= yearf(pre[0])) & (t < yearf(pre[1]))
     r, rms = detrend(t, u, in_pre, keep_line=keep_trend, keep_seasonal=keep_seasonal)
-    before = pre_rates(t, u, in_pre)[0] if keep_trend else None
+    before = (pre_rates(t, u, in_pre)[0]
+              if keep_trend and pre[1] <= onset else None)  # fmt: skip
     near = (t >= t_on - ZERO_DAYS / YEAR) & (t < t_on)
     n_near = int(near.sum())
     if n_near >= 3:
@@ -1032,14 +1036,20 @@ def listed(tr: Track) -> bool:
     return tr.since is None or tr.moved or (vt is not None and vt.moved)
 
 
-def with_colours(tracks: Sequence[Track]) -> list[Track]:
+def with_colours(
+    tracks: Sequence[Track], colours: Mapping[str, str] | None = None
+) -> list[Track]:
     """``tracks`` with a colour each from ``STATION_COLORS``, in order, for
     the stations the legend lists (:func:`listed`); the others keep the
-    default."""
+    default. ``colours`` (station: colour, ``--track-station-colours``)
+    overrides a listed station's colour; the others keep their place in
+    the cycle."""
+    chosen = {k.upper(): v for k, v in (colours or {}).items()}
     out, i = [], 0
     for tr in tracks:
         if listed(tr):
-            tr = dataclasses.replace(tr, colour=STATION_COLORS[i % len(STATION_COLORS)])
+            colour = STATION_COLORS[i % len(STATION_COLORS)]
+            tr = dataclasses.replace(tr, colour=chosen.get(tr.marker, colour))
             i += 1
         out.append(tr)
     return out
