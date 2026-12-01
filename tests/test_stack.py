@@ -236,7 +236,7 @@ def test_stack_figure_draws_outliers_in_the_series_colour_with_a_black_outline()
     np.testing.assert_allclose(np.asarray(flagged[0].get_ydata())[[5, 20]], 9.0)
     assert ax.get_ylim()[1] >= 9.0  # the axis keeps them in view
     legend = [t.get_text() for t in fig.axes[2].get_legend().get_texts()]
-    assert "outlier (filled: its series' colour)" in legend
+    assert "outlier, removed (filled: its series' colour)" in legend
 
 
 def test_stack_figure_shows_no_outliers_unless_asked_or_only_the_tail():
