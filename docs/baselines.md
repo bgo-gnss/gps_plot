@@ -280,7 +280,7 @@ directions, DEM) to the run log instead.
 (`-rtk`); together, the rovers then the references: `SVIN_SVIE_SKFC-polar-90d`.
 A fixed start (`-s`, plots.yaml `fixedstart:`) without `-e` is
 `since<YYYYMMDD>`, one file redrawn daily: the Svínafellsheiði product is
-`SVIN_SVIE_SKFC-polar-since20260923` (BGÓ 2026-11-03; it was 90d + year).
+`SVIN_SVIE_SKFC-polar-since20260927` (BGÓ 2026-11-03; it was 90d + year).
 The stacked figure (map + column) is framed on its map (`_frame_on_map`): no
 map title, the figure title and status line just over the map (centred on
 the figure), the logo
