@@ -3,8 +3,9 @@
 `event_series.sh OUTDIR FIRST LAST [map velocity options]` draws one
 `gpsplot map velocity` per week (ending FIRST, FIRST + 7, ... LAST) and a
 contact sheet of them. It is for looking at an event afterwards; the
-operational map is the daily `seydisfjordur_velocity` product of
-plots.yaml (BGÓ 2026-11-01).
+operational map is the daily `seydisfjordur_track` product of plots.yaml
+(the velocity map `seydisfjordur_velocity` was dropped 2026-12-02: its
+7-day tests moved onto the track map's 14-day arrow).
 
 No `--scale`: each week picks its own (the 90th-percentile arrow 2 cm), so
 an event week's 7-day arrows set the scale and a quiet week's 2-month ones

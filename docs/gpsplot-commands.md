@@ -107,7 +107,12 @@ mean velocity since the onset (the legend arrow black, no "last N days"), the
 stations, the SEY map): the keys only (the T line "mm at its end", the mean
 arrow, the 14-day arrows above 2 σ), each station's movement [mm] written at
 its T line's end. A station installed after the onset draws its series' mean
-line and rate from its own first day.
+line and rate from its own first day. The 14-day arrow can take the velocity
+map's short-window tests (BGÓ 2026-12-02, the SEY map): `--track-recent-downslope
+DEG` (within DEG of the DEM downslope), `--track-recent-coherent N` (at least N
+listed stations' arrows pass) and `--track-recent-alone SIGMA` (an arrow above
+SIGMA σ, with and without its newest day, shown alone); the legend line names
+them and stderr says why an arrow was withheld.
 Area layers for any map: `--layers volcanic` (FutureVolc swarms, central
 volcanoes named, caldera rims) and `rural` (IS 50V main + local roads,
 building points, farm names; `vector/build_09_is50v.sh`); overlapping

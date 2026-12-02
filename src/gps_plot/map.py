@@ -693,6 +693,22 @@ def _add_track_options(p: argparse.ArgumentParser) -> None:
         "onset, the recent arrow (above 2 sigma) on the same scale",
     )  # fmt: skip
     g.add_argument(
+        "--track-recent-downslope", type=float, default=None, metavar="DEG",
+        help="--track-colours recent: the recent arrow only when it points "
+        "within DEG of the DEM downslope at its station (as the velocity "
+        "map's --short-downslope)",
+    )  # fmt: skip
+    g.add_argument(
+        "--track-recent-coherent", type=int, default=1, metavar="N",
+        help="--track-colours recent: the recent arrows only when at least N "
+        "listed stations' pass (default 1; as --short-coherent)",
+    )  # fmt: skip
+    g.add_argument(
+        "--track-recent-alone", type=float, default=None, metavar="SIGMA",
+        help="with --track-recent-coherent: a station's recent arrow above "
+        "SIGMA σ (with its newest day and without it) is shown alone",
+    )  # fmt: skip
+    g.add_argument(
         "--track-legend", choices=("full", "short"), default="full",
         help="--track-colours recent: full (default): a legend line per "
         "station; short: the keys only, each station's movement [mm] written "
@@ -2511,6 +2527,20 @@ def _draw_tracks(
     tracks = track.with_since_colours(
         tracks, args.track_total_colour, args.track_mean_colour
     )
+    if args.track_colours == "recent" and (
+        args.track_recent_downslope is not None or args.track_recent_coherent > 1
+    ):
+        down_notes: list[str] = []
+        down = (
+            downslope_azimuths([tr for tr in tracks if tr.shown], config, down_notes)
+            if args.track_recent_downslope is not None
+            else {}
+        )
+        tracks, rule_notes = track.with_recent_rules(
+            tracks, down, args.track_recent_downslope, args.track_recent_coherent,
+            args.track_recent_alone,
+        )  # fmt: skip
+        _report(down_notes + rule_notes)
     print(f"tracks since {onset:%Y-%m-%d} ({label}), trend {pre[0]:%Y-%m-%d} - "
           f"{pre[1]:%Y-%m-%d}: {len(tracks)} stations", file=sys.stderr)  # fmt: skip
     region = style.get("region") or tuple(fig.region)
@@ -2533,6 +2563,7 @@ def _draw_tracks(
         arrow_scale=(args.track_arrow_scale / 100 if args.track_arrow_scale else None),
         arrow_fit=args.track_arrow_fit,
         short_legend=args.track_legend == "short",
+        recent_rule=recent_rule_text(args),
         cmap=args.track_cmap, legend_floor_cm=floor,
         path_days=args.track_path_days,
         note=f"motion relative to {ref_name}" if ref_name else None,
@@ -3569,6 +3600,22 @@ def total_displacements(
 def angle_between(a: float, b: float) -> float:
     """The smaller angle between two azimuths [deg], 0..180."""
     return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def recent_rule_text(args: Any) -> str:
+    """The track map's recent-arrow tests beyond the noise, for the legend
+    (``--track-recent-downslope`` / ``--track-recent-coherent``)."""
+    if getattr(args, "track_colours", "since") != "recent":
+        return ""
+    parts = []
+    if getattr(args, "track_recent_downslope", None) is not None:
+        parts.append(f"downslope (±{args.track_recent_downslope:g}°)")
+    n = getattr(args, "track_recent_coherent", 1)
+    if n > 1:
+        alone = getattr(args, "track_recent_alone", None)
+        parts.append(f"{n}+ stations together"
+                     + (f" or one above {alone:g} σ" if alone is not None else ""))  # fmt: skip
+    return ", ".join(parts)
 
 
 def short_filter(
