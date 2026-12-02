@@ -657,8 +657,9 @@ slope really moves:
 With no `--scale` each map picks its own (the 90th-percentile arrow 2 cm):
 in an event week the 7-day arrows set it, in a quiet week the long window's.
 A map with no arrow has no legend arrow; a legend line says nothing moved
-above the noise in its windows. plots.yaml `seydisfjordur_velocity` is the
-daily map; `tools/event-series/` draws the weekly maps of an event.
+above the noise in its windows. plots.yaml's `seydisfjordur_velocity` was
+the daily map until 2026-12-02 (now `seydisfjordur_track` with
+`--track-recent-*`); `tools/event-series/` draws the weekly maps of an event.
 `--locator-corner BL` puts the Iceland locator on top of the vector legend
 (as on a track map's), at the map's left edge. The legend has a sample T
 line with its length (`--total`'s scale) and, with `--total`, the "last
