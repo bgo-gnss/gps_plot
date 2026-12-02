@@ -760,10 +760,13 @@ def rate_lines(
 ) -> None:
     """Each ``(values as plotted, window, colour, name)``: its line fitted
     over the window, drawn over it (from ``start`` at the earliest) on the
-    three data panels, solid on a panel whose component passes its own
-    test (:func:`component_shown`), dashed when not; their slopes in a
-    legend of their own at the top left of the middle panel (BGÓ 2026-11-12: labels on the lines hid the data;
-    2026-11-13: across the motion is the quietest panel)."""
+    three data panels, on a panel only where its component passes its own
+    test (:func:`component_shown`): BGÓ 2026-12-02, a line below its test
+    (dashed until then) still read as a velocity, e.g. the 14 d across
+    lines at 0.8-1.4 sigma. The top panel's slopes, passed or not, in a
+    legend of their own at the top left of the middle panel (BGÓ 2026-11-12:
+    labels on the lines hid the data; 2026-11-13: across the motion is the
+    quietest panel)."""
     from matplotlib.lines import Line2D
 
     handles, texts = [], []
@@ -781,24 +784,15 @@ def rate_lines(
         edge = "w" if colour in ("k", "black") else "k"  # a black line: white edge
         solid = component_shown(win, az)
         for k, ax in enumerate(fig.axes[:3]):
-            style = "-" if solid[k] else "--"
-            if not np.isfinite(slope[k]):
-                continue
+            if not np.isfinite(slope[k]) or not solid[k]:
+                continue  # below its test: no line, the legend keeps the number
             lo, hi = ax.get_ylim()
             ends = [
                 mid[k] + slope[k] * ((x - tc) / pd.Timedelta(days=1)) for x in (a, t1)
             ]
             xs = [a.to_pydatetime(), t1.to_pydatetime()]
-            # the edge dashed with the line: a solid edge fills the gaps and a
-            # dashed line reads as solid (BGÓ 2026-11-28, the 14 d across lines)
-            kw: dict[str, Any] = (
-                {} if solid[k] else {"dashes": [d * LINE_W / EDGE_W for d in DASH]}
-            )
-            ax.plot(xs, ends, color=edge, lw=EDGE_W, solid_capstyle="butt",
-                    dash_capstyle="butt", zorder=7, **kw)  # fmt: skip
-            ax.plot(xs, ends, color=colour, lw=LINE_W, ls=style, solid_capstyle="butt",
-                    dash_capstyle="butt", zorder=8,
-                    **({} if solid[k] else {"dashes": list(DASH)}))  # fmt: skip
+            ax.plot(xs, ends, color=edge, lw=EDGE_W, solid_capstyle="butt", zorder=7)
+            ax.plot(xs, ends, color=colour, lw=LINE_W, solid_capstyle="butt", zorder=8)
             ax.set_ylim(lo, hi)
         if not np.isfinite(slope[0]):
             continue
