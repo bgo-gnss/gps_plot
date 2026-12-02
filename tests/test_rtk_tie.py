@@ -196,8 +196,9 @@ def test_rate_lines_draw_over_the_window(shown: bool) -> None:
     win = rt.RateWindow(1.0, t[-1], shown)
     rt.rate_lines(fig, [(df, win, "red", "SVIN")], t[0])
     lines = [ln for ln in axes[0].get_lines() if ln.get_color() == "red"]
-    assert len(lines) == 1
-    assert lines[0].get_linestyle() == ("-" if shown else "--")
+    # below its test: no line (BGÓ 2026-12-02), the legend keeps the number
+    assert len(lines) == (1 if shown else 0)
+    assert all(ln.get_linestyle() == "-" for ln in lines)
     texts = [x.get_text() for x in axes[1].get_legend().get_texts()]  # middle panel
     assert any("SVIN 24 h: +1.00 mm/d" in x for x in texts)
     assert ("below its test" in texts[0]) is (not shown)
@@ -350,7 +351,9 @@ def test_rotated_sigma() -> None:
     assert list(rt.rotated_sigma((1.0, 2.0, 3.0), None)) == [1.0, 2.0, 3.0]
 
 
-def test_rate_lines_dash_a_panel_below_its_own_test() -> None:
+def test_rate_lines_skip_a_panel_below_its_own_test() -> None:
+    """BGÓ 2026-12-02: a dashed line below its test still read as a
+    velocity (the 14 d across lines at 0.8-1.4 sigma): none is drawn."""
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(3, 1)
@@ -361,7 +364,7 @@ def test_rate_lines_dash_a_panel_below_its_own_test() -> None:
     rt.rate_lines(fig, [(df, win, "red", "SVIN")], t[0])
     styles = [[ln.get_linestyle() for ln in ax.get_lines() if ln.get_color() == "red"]
               for ax in axes]  # fmt: skip
-    assert styles == [["-"], ["--"], ["--"]]
+    assert styles == [["-"], [], []]
     plt.close(fig)
 
 
@@ -380,8 +383,8 @@ def test_read_rates_takes_the_sigmas(tmp_path) -> None:
     assert w.loo == (0.3, 0.05, -0.2) and w.loo_sigma == (0.1, 0.1, 0.3)
 
 
-def test_a_dashed_rate_line_gets_a_dashed_edge() -> None:
-    """A solid edge under a dashed line fills its gaps: it reads as solid."""
+def test_a_drawn_rate_line_has_a_solid_edge() -> None:
+    """Only a passing panel gets a line: a black edge under the colour."""
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(3, 1)
@@ -390,13 +393,10 @@ def test_a_dashed_rate_line_gets_a_dashed_edge() -> None:
     win = rt.RateWindow(14.0, t[-1], True, "", (1.0, 0.1, 0.0),
                         (0.1, 0.1, 0.1), (1.0, 0.0, 0.0), (0.1, 0.1, 0.1))  # fmt: skip
     rt.rate_lines(fig, [(df, win, "red", "SVIN")], t[0])
-    fig.canvas.draw()
-    for ax, dashed in zip(axes, (False, True, True), strict=True):
-        edge, line = ax.get_lines()
-        assert edge.get_color() == "k" and line.get_color() == "red"
-        assert (edge.get_linestyle() == "--") is dashed
-        if dashed:  # the same dash lengths in points
-            assert np.allclose(edge._dash_pattern[1], line._dash_pattern[1])
+    edge, line = axes[0].get_lines()
+    assert edge.get_color() == "k" and line.get_color() == "red"
+    assert edge.get_linestyle() == "-" and line.get_linestyle() == "-"
+    assert axes[1].get_lines() == [] and axes[2].get_lines() == []
     plt.close(fig)
 
 
