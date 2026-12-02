@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import datetime as dt
 import math
@@ -735,3 +736,53 @@ def test_sigma_speed_takes_rho() -> None:
     assert track.Rate(1.0, -1.0, 1.0, 1.0, 0.5).sigma_along(45.0) == pytest.approx(
         1.5**0.5
     )
+
+
+def _moving(marker: str, move: tuple[float, float]) -> track.Track:
+    t, y = _series(move=move, seed=7, noise=0.5)
+    return dataclasses.replace(
+        track.station_track(marker, -14.0, 65.26, t, y, ONSET, PRE),
+        colour_recent=True,
+    )
+
+
+def test_recent_rules_withhold_an_arrow_off_downslope() -> None:
+    """The SEY velocity map's 7-day tests on the 14-day arrow (BGÓ
+    2026-12-02): an arrow more than the tolerance off downslope goes."""
+    a, b = _moving("SEY1", (400.0, -300.0)), _moving("SEY2", (400.0, -300.0))
+    assert a.recent_shown and b.recent is not None
+    az = b.recent.azimuth
+    out, notes = track.with_recent_rules(
+        [a, b], {"SEY1": az, "SEY2": (az + 90.0) % 360.0}, 45.0, 1
+    )  # fmt: skip
+    assert out[0].recent_shown and not out[1].recent_shown
+    assert "off downslope" in out[1].recent_veto and len(notes) == 1
+
+
+def test_recent_rules_need_enough_stations_together() -> None:
+    a, b = _moving("SEY1", (400.0, -300.0)), _moving("SEY2", (0.0, 0.0))
+    assert a.recent_shown and not b.recent_shown
+    out, notes = track.with_recent_rules([a, b], {}, None, 2)
+    assert not any(tr.recent_shown for tr in out)
+    assert "fewer than 2" in out[0].recent_veto and len(notes) == 1
+    same, none = track.with_recent_rules([a, b], {}, None, 1)
+    assert same[0].recent_shown and not none
+    # a clear motion is shown alone (BGÓ 2026-12-02)
+    assert a.recent is not None
+    k = a.recent.speed / a.recent.sigma_speed
+    alone, _ = track.with_recent_rules([a, b], {}, None, 2, alone_sigma=k * 0.5)
+    assert alone[0].recent_shown
+    weak, _ = track.with_recent_rules([a, b], {}, None, 2, alone_sigma=k * 2)
+    assert not weak[0].recent_shown
+
+
+def test_recent_rule_text_for_the_legend() -> None:
+    from gps_plot import map as gmap
+
+    args = argparse.Namespace(track_colours="recent", track_recent_downslope=45.0,
+                              track_recent_coherent=2, track_recent_alone=None)  # fmt: skip
+    assert gmap.recent_rule_text(args) == "downslope (±45°), 2+ stations together"
+    args.track_recent_alone = 3.0
+    assert gmap.recent_rule_text(args).endswith("together or one above 3 σ")
+    args.track_colours = "since"
+    assert gmap.recent_rule_text(args) == ""

@@ -309,17 +309,22 @@ class Track:
     #: recent mode: the mean velocity arrow since the onset and its legend
     #: line (``--track-mean-colour``)
     mean_colour: str = SINCE_MEAN_COLOR
+    #: recent mode: why its recent arrow is withheld although above the
+    #: noise (:func:`with_recent_rules`: off downslope, too few stations)
+    recent_veto: str = ""
 
     @property
     def recent_shown(self) -> bool:
         """Its recent arrow drawn: always, or in recent mode only above
         ``RECENT_SIGMA`` σ, with its newest day and without it
-        (:func:`holds`)."""
+        (:func:`holds`), and not vetoed (:func:`with_recent_rules`)."""
         r = self.recent
         if r is None:
             return False
         if not self.colour_recent:
             return True
+        if self.recent_veto:
+            return False
         lo = self.recent_loo
         return holds(
             (r.speed, r.sigma_speed),
@@ -1087,6 +1092,67 @@ def with_since_colours(
     return [dataclasses.replace(tr, total_colour=total or tr.total_colour,
                                 mean_colour=mean or tr.mean_colour)
             for tr in tracks]  # fmt: skip
+
+
+def clear_alone(tr: Track, k: float) -> bool:
+    """Its recent rate above ``k`` σ with its newest day and without it
+    (as :func:`holds` at ``k`` σ)."""
+    r, lo = tr.recent, tr.recent_loo
+    if r is None or not r.speed > k * r.sigma_speed:
+        return False
+    if lo is None:
+        return True
+    along = _along(lo, r)
+    return along > 0 and along > k * lo.sigma_along(r.azimuth)
+
+
+def with_recent_rules(
+    tracks: Sequence[Track],
+    downslope: dict[str, float],
+    tolerance: float | None,
+    min_count: int,
+    alone_sigma: float | None = None,
+) -> tuple[list[Track], list[str]]:
+    """Recent mode: ``tracks`` with a recent arrow above the noise withheld
+    (:attr:`Track.recent_veto`) when, with a ``tolerance`` [°], it points
+    more than that off its station's ``downslope`` azimuth (a station
+    without one is not tested), or when fewer than ``min_count`` listed
+    stations' arrows pass — the SEY velocity map's 7-day rule on the track
+    map's 14-day arrow (BGÓ 2026-12-02: one map for Seyðisfjörður). With
+    ``alone_sigma`` an arrow above that many σ, with its newest day and
+    without it, is clear enough alone (BGÓ 2026-12-02: one station's clear
+    motion is shown). Returns the tracks and a note per arrow withheld."""
+    notes: list[str] = []
+    vetoes: dict[int, str] = {}
+    passed = []
+    for tr in tracks:
+        if not (tr.shown and tr.colour_recent and tr.recent_shown):
+            continue
+        r = tr.recent
+        assert r is not None
+        if tolerance is not None and tr.marker in downslope:
+            off = abs((r.azimuth - downslope[tr.marker] + 180.0) % 360.0 - 180.0)
+            if off > tolerance:
+                vetoes[id(tr)] = (f"{r.azimuth:.0f}° is {off:.0f}° off downslope "
+                                  f"({downslope[tr.marker]:.0f}°)")  # fmt: skip
+                continue
+        passed.append(tr)
+    if 0 < len(passed) < min_count:
+        for tr in passed:
+            if alone_sigma is not None and clear_alone(tr, alone_sigma):
+                continue
+            vetoes[id(tr)] = (f"{len(passed)} station(s) moved, fewer than "
+                              f"{min_count}")  # fmt: skip
+    out = []
+    for tr in tracks:
+        why = vetoes.get(id(tr))
+        if why:
+            notes.append(
+                f"{tr.marker} last {tr.recent_window:.0f} days: {why}: no arrow"
+            )
+            tr = dataclasses.replace(tr, recent_veto=why)
+        out.append(tr)
+    return out, notes
 
 
 #: GMT's (X11) colour names that matplotlib's (CSS) names draw otherwise
@@ -1882,8 +1948,13 @@ def draw_tracks(
     keys: Sequence[tuple[str, str]] = (),
     arrow_fit: str = "drawn",
     short_legend: bool = False,
+    recent_rule: str = "",
 ) -> Drawn:
     """Draw the tracks, arrows, legend and colour bar on ``fig``.
+
+    ``recent_rule``: the extra tests of the recent arrow
+    (:func:`with_recent_rules`) for its legend line, e.g. "downslope
+    (±45°), 2 stations together".
 
     ``arrow_fit`` (``--track-arrow-fit``): ``mean`` fits the arrows' scale
     to the mean velocity arrows since the onset, the recent arrow above 2 σ
@@ -1981,7 +2052,10 @@ def draw_tracks(
         entries = [*entries, (
             f"{colour if colour != 'black' else 'coloured'} arrows: last "
             f"{recent_days} days, only above the noise ({RECENT_SIGMA:g} σ)"
-            + ("; none now" if none else ""), colour)]  # fmt: skip
+            + ("" if recent_rule else "; none now" if none else ""), colour)]  # fmt: skip
+        if recent_rule:  # its own line: one line ran under the km scale
+            entries = [*entries, (f"   and only {recent_rule}"
+                                  + ("; none now" if none else ""), colour)]  # fmt: skip
     elif arrows and recent_mode:  # icons, not a line of text (BGÓ 2026-11-08)
         t_key = f"movement since {onset:%d.%m.%Y}"
         arrow_note = None if arrow_fit == "mean" else f"last {recent_days} days"
@@ -1989,7 +2063,8 @@ def draw_tracks(
                                        and not tr.up_recent_shown)
                for tr in recent_mode):  # fmt: skip
             entries = [*entries, (f"no arrow: no motion above the noise "
-                                  f"({RECENT_SIGMA:g} σ) in the last {recent_days} days",
+                                  f"({RECENT_SIGMA:g} σ) in the last {recent_days} days"
+                                  + (f"; only {recent_rule}" if recent_rule else ""),
                                   # the 14-day arrow's colour (ISFS red, BGÓ
                                   # 2026-12-01), black for several colours
                                   ref_arrow_colour(recent_mode))]  # fmt: skip
