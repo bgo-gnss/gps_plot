@@ -743,6 +743,7 @@ def area_status(
         pairs.append({"pair": pair.upper(), "level": "grey", "reason": error})
     level = max((p["level"] for p in pairs), key=ALARM_LEVELS.index, default="grey")
     return {
+        "schema": 1,
         "area": area,
         "kind": kind,
         "made": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),

@@ -308,5 +308,5 @@ def test_alarm_edges_and_area_status(
     levels = {p["pair"]: p["level"] for p in area["pairs"]}
     assert levels["AAAA-BBBB"] == "grey"
     assert levels["SVIN-SKFC"] == doc["alarm"]["level"] != "grey"
-    assert area["level"] == doc["alarm"]["level"]
+    assert area["level"] == doc["alarm"]["level"] and area["schema"] == 1
     assert area["pairs"][0]["figure"] == "SVIN_SKFC-invvel-daily.png"
