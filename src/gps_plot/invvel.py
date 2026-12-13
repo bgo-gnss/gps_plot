@@ -17,10 +17,26 @@ The three data kinds and their adapters:
     rtk     RTKLIB baseline, fixed solutions, hourly
             medians                                        :func:`load_rtk`
 
-This is a trial on the laptop: ``<out>`` defaults to
-``~/gps-data/curation/inverse-velocity/out`` and a directory inside the
-plot tree (``fig_dir``) is refused. A forecast is only to be read when the
-record says ``valid``; the flags say why it is not.
+``<out>`` defaults to ``~/gps-data/curation/inverse-velocity/out``; a
+directory inside the plot tree (``fig_dir``) needs ``--publish`` (yang, the
+Vöktun page). A forecast is only to be read when the record says ``valid``;
+``state`` says what the row is (``no_onset``, ``no_fit``, ``far``,
+``not_usable``, ``reached``, ``provisional``, ``forecast``).
+
+Review 2026-12-13 (``~/gps-data/curation/inverse-velocity/review-fable``):
+
+- The analysis start is a parameter of the method (the quantiles of the
+  onset rule run over everything since it), so it is pinned per pair in
+  station_areas.yaml, the paper's "trend update" when moved::
+
+      svinafellsheidi:
+        invvel:
+          start: {SVIN-SKFC: 2026-06-01, SVIE-SKFC: 2026-06-01}
+
+  ``-s`` wins; without either it rolls (end − 180 d) and the record says so.
+- No lag correction unless ``--lag-correction`` (the paper's numbers).
+- ``--no-forecast`` (the page): no failure time in the status line, the
+  JSON ``latest`` or the figure, only the state and the onset with its age.
 """
 
 from __future__ import annotations
@@ -38,7 +54,7 @@ import numpy as np
 
 from gps_plot.cli import common
 
-#: where the trial writes; never the plot tree
+#: where the trial writes; the plot tree only with --publish
 DEFAULT_OUT = "~/gps-data/curation/inverse-velocity/out"
 
 #: data kind -> (default preset of gps_analysis.inverse_velocity, days read)
@@ -55,6 +71,8 @@ EXAMPLES = """examples:
   gpsplot invvel SVIN-SKFC SVIE-SKFC --area svinafellsheidi
   gpsplot invvel SVIN-SKFC --kind rtk --area svinafellsheidi --save pdf,png
   gpsplot invvel SVIN-SKFC --direction 292 --preset daily-long -s 20260901
+  gpsplot invvel SVIN-SKFC SVIE-SKFC --area svinafellsheidi --no-forecast \
+      --publish --out PLOTS/locations/skridurogflod/svinafellsheidi/graphs/invvel
 """
 
 
@@ -112,7 +130,8 @@ def build_parser(
     )  # fmt: skip
     parser.add_argument(
         "-s", "--start", type=_when, default=None,
-        help="YYYYMMDD[-HH:MM] (default: 180 days back, rtk 45)",
+        help="YYYYMMDD[-HH:MM] analysis start (default: station_areas.yaml "
+        "<area> invvel: start: <PAIR>, else 180 days back, rtk 45, rolling)",
     )  # fmt: skip
     parser.add_argument(
         "-e", "--end", type=_when, default=None, help="YYYYMMDD[-HH:MM] (default: now)"
@@ -123,8 +142,18 @@ def build_parser(
         "regime); the record then says so",
     )  # fmt: skip
     parser.add_argument(
-        "--no-lag-correction", action="store_true",
-        help="leave the filter lag in the failure times (as the paper does)",
+        "--lag-correction", action="store_true",
+        help="take the filter lag out of the failure times (off: as the "
+        "paper; on real run-ups the corrected times were 3-8 d early)",
+    )  # fmt: skip
+    parser.add_argument(
+        "--no-forecast", action="store_true",
+        help="state and onset only: no failure time in the status, the JSON "
+        "latest row or the figure (the Vöktun page, review 2026-12-13)",
+    )  # fmt: skip
+    parser.add_argument(
+        "--publish", action="store_true",
+        help="allow --out inside the plot tree (yang)",
     )  # fmt: skip
     parser.add_argument(
         "--frame", default=None,
@@ -272,19 +301,70 @@ def load(
 # --- the record -------------------------------------------------------------------
 
 
-def status_line(record: Mapping[str, Any]) -> str:
-    """One line saying what the newest row means."""
-    flags = record["flags"]
-    if "no_onset" in flags:
-        return "no onset of acceleration: no forecast"
-    if "no_fit" in flags:
-        return f"onset {record['onset']}, but 1/v is not falling: no forecast"
-    if flags:
-        return f"onset {record['onset']}; forecast NOT usable ({', '.join(flags)})"
+def onset_age(record: Mapping[str, Any]) -> float | None:
+    """Days from the onset to the newest row, or None."""
+    on, now = record.get("onset_t"), record.get("t")
+    if on is None or now is None:
+        return None
+    return float(now) - float(on)
+
+
+def status_line(record: Mapping[str, Any], *, forecast: bool = True) -> str:
+    """One line saying what the newest row means.
+
+    Always names the onset and its age once there is one (review
+    2026-12-13, finding 2: a stale onset gives agreeing far forecasts).
+    With ``forecast`` False no failure time is given, only the state.
+    """
+    state = record["state"]
+    if state == "no_onset":
+        return "no onset of acceleration"
+    age = onset_age(record)
+    on = f"onset {str(record['onset'])[:10]} ({age:.0f} d ago)"
+    flags = [f for f in record["flags"] if f not in ("past", "unconfirmed")]
+    if state == "no_fit":
+        return f"{on}; 1/v not falling: no forecast"
+    if state == "far":
+        return f"{on}; forecasts beyond {record['horizon']:.0f} d: none shown"
+    if state == "not_usable":
+        return f"{on}; forecast not usable ({', '.join(flags)})"
+    if not forecast:
+        words = {
+            "reached": "forecast failure time reached",
+            "provisional": "provisional forecast",
+            "forecast": "forecast",
+        }
+        return f"{on}; {words[state]} (not shown)"
+    when = str(record["tof_mean"])[:16].replace("T", " ")
+    if state == "reached":
+        return f"{on}; forecast failure time reached ({when})"
+    label = "provisional forecast" if state == "provisional" else "forecast"
     return (
-        f"onset {record['onset']}; failure forecast {record['tof_mean']} "
-        f"(window {record['window_low']} … {record['window_high']})"
+        f"{on}; {label} {when} (window {str(record['window_low'])[:10]} … "
+        f"{str(record['window_high'])[:10]})"
     )
+
+
+#: keys of a record row that carry a failure time (left out with --no-forecast)
+FORECAST_KEYS = (
+    "tof_mean",
+    "window_low",
+    "window_high",
+    "ttf_mean",
+    "ttf_low",
+    "ttf_high",
+)
+
+
+def strip_forecast(record: dict[str, Any]) -> dict[str, Any]:
+    """``record`` without failure times (``--no-forecast``)."""
+    out = {k: v for k, v in record.items() if k not in FORECAST_KEYS}
+    if "windows" in out:
+        out["windows"] = [
+            {k: v for k, v in w.items() if k not in ("tof", "ttf", "tof_time")}
+            for w in out["windows"]
+        ]
+    return out
 
 
 def build_record(
@@ -298,24 +378,36 @@ def build_record(
     area: str | None,
     onset_by_hand: bool,
     history: int = 60,
+    start: str | None = None,
+    start_source: str = "",
+    forecast: bool = True,
 ) -> dict[str, Any]:
-    """The JSON document of one pair: the newest row, and the last rows short."""
+    """The JSON document of one pair: the newest row, and the last rows short.
+
+    ``start``/``start_source``: the analysis start and where it came from
+    (station_areas.yaml, command line, or rolling). ``forecast`` False:
+    no failure times anywhere in the document (``--no-forecast``).
+    """
     from gps_analysis.inverse_velocity import iso_time, series_record
 
     latest = series_record(result)
     rows = []
     n = result.t.size
     for i in range(max(n - history, 0), n):
-        rows.append(
-            {
-                "time": iso_time(float(result.t[i])),
-                "displacement": _num(result.displacement[i]),
-                "ttf_mean": _num(result.ttf_mean[i]),
-                "ttf_low": _num(result.ttf_low[i]),
-                "ttf_high": _num(result.ttf_high[i]),
-                "flags": list(result.flags(i)),
-            }
-        )
+        row = {
+            "time": iso_time(float(result.t[i])),
+            "displacement": _num(result.displacement[i]),
+            "ttf_mean": _num(result.ttf_mean[i]),
+            "ttf_low": _num(result.ttf_low[i]),
+            "ttf_high": _num(result.ttf_high[i]),
+            "flags": list(result.flags(i)),
+            "state": result.state(i),
+        }
+        rows.append(row if forecast else strip_forecast(row))
+    age = onset_age(latest)
+    status = status_line(latest, forecast=forecast)
+    if not forecast:
+        latest = strip_forecast(latest)
     return {
         "pair": pair.upper(),
         "kind": kind,
@@ -330,9 +422,14 @@ def build_record(
             "source": direction_source,
         },
         "onset_by_hand": onset_by_hand,
+        "analysis_start": start,
+        "start_source": start_source,
+        "forecast_shown": forecast,
         "samples": int(np.isfinite(result.displacement).sum()),
         "first": iso_time(float(result.t[0])) if n else None,
-        "status": status_line(latest),
+        "state": latest["state"],
+        "onset_age_days": None if age is None else round(age, 2),
+        "status": status,
         "latest": latest,
         "history": rows,
     }
@@ -352,18 +449,21 @@ def _dates(days: Any) -> Any:
     return secs.astype("datetime64[s]").tolist()
 
 
-def figure(result: Any, record: Mapping[str, Any]) -> Any:
+def figure(result: Any, record: Mapping[str, Any], *, forecast: bool = True) -> Any:
     """The diagnostic figure: displacement, velocity, 1/v + fits, time to failure.
 
-    Drawn on an Agg canvas (never a window). Returns the ``Figure``.
+    Drawn on an Agg canvas (never a window). Returns the ``Figure``. With
+    ``forecast`` False (``--no-forecast``) the time-to-failure panel and the
+    fitted 1/v lines are left out: displacement, velocity, 1/v only.
     """
     from matplotlib import colormaps
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
-    fig = Figure(figsize=(8.3, 10.5), layout="constrained")
+    fig = Figure(figsize=(8.3, 10.5 if forecast else 8.2), layout="constrained")
     FigureCanvasAgg(fig)
-    ax_d, ax_v, ax_u, ax_t = fig.subplots(4, 1, sharex=True)
+    axes = fig.subplots(4 if forecast else 3, 1, sharex=True)
+    ax_d, ax_v, ax_u = axes[:3]
     t = _dates(result.t)
     ws = result.windows
     colours = colormaps["viridis"](np.linspace(0.05, 0.9, len(ws.velocity)))
@@ -372,8 +472,11 @@ def figure(result: Any, record: Mapping[str, Any]) -> Any:
     where = f"{direction['azimuth']:.0f}°"
     if direction["plunge"] is not None:
         where += f", plunge {direction['plunge']:.0f}°"
+    since = str(record.get("analysis_start") or "")[:10]
     fig.suptitle(
-        f"{record['pair']}  {record['kind']}  along {where}\n{record['status']}",
+        f"{record['pair']}  {record['kind']}  along {where}"
+        + (f"  (analysis from {since})" if since else "")
+        + f"\n{record['status']}",
         fontsize=11,
     )
 
@@ -405,7 +508,7 @@ def figure(result: Any, record: Mapping[str, Any]) -> Any:
     for k, colour in enumerate(colours):
         ax_u.plot(t, positive[:, k], ".", color=colour, ms=3)
     newest = result.t.size - 1
-    if result.onset is not None and newest >= 0:
+    if forecast and result.onset is not None and newest >= 0:
         t_on = float(result.t[result.onset])
         for k, colour in enumerate(colours):
             a, b = result.fit_intercept[newest, k], result.fit_slope[newest, k]
@@ -420,7 +523,25 @@ def figure(result: Any, record: Mapping[str, Any]) -> Any:
         ax_u.axhline(1.0 / level, color="0.6", lw=0.6, ls=":")
     ax_u.set_ylabel("1 / velocity [day/mm]")
 
-    usable = np.array([not result.flags(i) for i in range(result.t.size)], dtype=bool)
+    for ax in axes:
+        ax.grid(True, lw=0.3, color="0.85")
+        if result.onset is not None:
+            ax.axvline(_dates(result.t[result.onset]), color="C2", lw=1, ls="--")
+        if result.declared is not None:
+            ax.axvline(_dates(result.t[result.declared]), color="C2", lw=0.6, ls=":")
+    if not forecast:
+        fig.autofmt_xdate()
+        return fig
+    ax_t = axes[3]
+    from gps_analysis.inverse_velocity import BLOCKING_FLAGS
+
+    usable = np.array(
+        [
+            not BLOCKING_FLAGS.intersection(result.flags(i))
+            for i in range(result.t.size)
+        ],
+        dtype=bool,
+    )
     ax_t.fill_between(
         t, result.ttf_low, result.ttf_high, color="0.85", label="failure window"
     )
@@ -433,17 +554,11 @@ def figure(result: Any, record: Mapping[str, Any]) -> Any:
         label="mean (usable)",
     )  # fmt: skip
     ax_t.axhline(0.0, color="C3", lw=0.8)
-    horizon = (ws.smooth + max(ws.velocity)) * ws.step * 4.0
-    ax_t.set_ylim(-0.25 * horizon, horizon)
+    horizon = float(result.horizon)
+    ax_t.set_ylim(-0.25 * horizon, 1.1 * horizon)
     ax_t.set_ylabel("time to failure [days]")
     ax_t.legend(loc="upper left", fontsize=8)
 
-    for ax in (ax_d, ax_v, ax_u, ax_t):
-        ax.grid(True, lw=0.3, color="0.85")
-        if result.onset is not None:
-            ax.axvline(_dates(result.t[result.onset]), color="C2", lw=1, ls="--")
-        if result.declared is not None:
-            ax.axvline(_dates(result.t[result.declared]), color="C2", lw=0.6, ls=":")
     if result.t.size:
         # room to the right for the fitted lines to reach zero
         ax_t.set_xlim(t[0], _dates(result.t[-1] + 0.15 * (result.t[-1] - result.t[0])))
@@ -454,11 +569,12 @@ def figure(result: Any, record: Mapping[str, Any]) -> Any:
 # --- run ---------------------------------------------------------------------------
 
 
-def out_dir(value: str, config: Any) -> Path:
-    """The output directory, made if missing; a path in the plot tree raises."""
+def out_dir(value: str, config: Any, publish: bool = False) -> Path:
+    """The output directory, made if missing; a path in the plot tree raises
+    unless ``publish``."""
     out = Path(value).expanduser().resolve()
     fig_dir = common.config_dir(config, "fig_dir", None)
-    if fig_dir:
+    if fig_dir and not publish:
         tree = Path(str(fig_dir)).expanduser().resolve()
         if out == tree or tree in out.parents:
             raise ValueError(f"{out} is inside the plot tree ({tree}): refused")
@@ -468,12 +584,66 @@ def out_dir(value: str, config: Any) -> Path:
     return out
 
 
+def pinned_starts(config: Any, area: str | None) -> dict[str, dt.datetime]:
+    """``{PAIR: start}`` from station_areas.yaml ``<area>: invvel: start:``.
+
+    ``start`` is one date for every pair of the area or a ``{PAIR: date}``
+    mapping. Empty without an area or the block.
+    """
+    from gps_plot import products
+
+    if area is None:
+        return {}
+    path_dir = getattr(config, "config_path", None)
+    if path_dir is None:
+        return {}
+    doc = products.load_yaml(Path(path_dir) / "station_areas.yaml")
+    for section, areas in doc.items():
+        if not str(section).endswith("_areas") or not isinstance(areas, Mapping):
+            continue
+        for key, spec in areas.items():
+            if not isinstance(spec, Mapping) or area not in (spec.get("cdn"), key):
+                continue
+            block = (spec.get("invvel") or {}).get("start")
+            if block is None:
+                continue
+            if isinstance(block, Mapping):
+                return {str(k).upper(): _as_datetime(v) for k, v in block.items()}
+            return {"*": _as_datetime(block)}
+    return {}
+
+
+def _as_datetime(value: Any) -> dt.datetime:
+    if isinstance(value, dt.datetime):
+        return value
+    if isinstance(value, dt.date):
+        return dt.datetime(value.year, value.month, value.day)
+    return dt.datetime.fromisoformat(str(value))
+
+
+def analysis_start(
+    pair: str,
+    args: argparse.Namespace,
+    pinned: Mapping[str, dt.datetime],
+    end: dt.datetime,
+    back: float,
+) -> tuple[dt.datetime, str]:
+    """The analysis start of ``pair`` and where it came from."""
+    if args.start is not None:
+        return args.start, "command line"
+    got = pinned.get(pair.upper(), pinned.get("*"))
+    if got is not None:
+        return got, "station_areas.yaml invvel: start"
+    return end - dt.timedelta(days=back), f"rolling (end − {back:g} d)"
+
+
 def run_pair(
     pair: str,
     args: argparse.Namespace,
     config: Any,
     table: Mapping[str, Mapping[str, Any]],
     out: Path,
+    pinned: Mapping[str, dt.datetime] | None = None,
 ) -> dict[str, Any]:
     """Forecast one pair, write its JSON and figure(s); returns the document."""
     from gps_analysis.inverse_velocity import PRESETS, forecast_series
@@ -481,7 +651,7 @@ def run_pair(
     preset, back = KINDS[args.kind]
     windows = PRESETS[args.preset or preset]
     end = args.end or dt.datetime.now(dt.UTC).replace(tzinfo=None)
-    start = args.start or end - dt.timedelta(days=back)
+    start, start_source = analysis_start(pair, args, pinned or {}, end, back)
     plunge = args.plunge
     if getattr(args, "along", "motion") == "slope":
         azimuth, plunge, source = slope_direction(pair, table)
@@ -492,12 +662,15 @@ def run_pair(
         times, neu, azimuth,
         plunge=plunge, sigma=sigma, kind=windows,
         onset=None if args.onset is None else np.datetime64(args.onset, "s"),
-        lag_correct=not args.no_lag_correction,
+        lag_correct=args.lag_correction,
     )  # fmt: skip
+    forecast = not args.no_forecast
     doc = build_record(
         pair, args.kind, result,
         azimuth=azimuth, plunge=plunge, direction_source=source,
         area=args.area, onset_by_hand=args.onset is not None,
+        start=start.strftime("%Y-%m-%dT%H:%M:%S"), start_source=start_source,
+        forecast=forecast,
     )  # fmt: skip
     doc["preset"] = windows.name
     stem = f"{pair.upper().replace('-', '_')}-invvel-{args.kind}"
@@ -507,7 +680,7 @@ def run_pair(
         stem += "-slope"
     path = out / f"{stem}.json"
     path.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
-    fig = figure(result, doc)
+    fig = figure(result, doc, forecast=forecast)
     written = [str(path)]
     for fmt in (f.strip() for f in args.save.split(",") if f.strip()):
         name = out / f"{stem}.{fmt}"
@@ -519,18 +692,19 @@ def run_pair(
 
 def run(args: argparse.Namespace, parser: argparse.ArgumentParser, config: Any) -> int:
     try:
-        out = out_dir(args.out, config)
+        out = out_dir(args.out, config, publish=args.publish)
         table: Mapping[str, Mapping[str, Any]] = (
             {}
             if args.direction is not None and args.along == "motion"
             else area_directions(config, args.area)
         )
+        pinned = pinned_starts(config, args.area)
     except ValueError as exc:
         parser.error(str(exc))
     status = 0
     for pair in args.Series:
         try:
-            doc = run_pair(pair, args, config, table, out)
+            doc = run_pair(pair, args, config, table, out, pinned)
         except Exception as exc:  # one pair failing must not stop the others
             print(f"{pair}: {exc}", file=sys.stderr)
             status = 1

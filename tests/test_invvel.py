@@ -87,7 +87,10 @@ def test_accelerating_creep_gives_a_usable_forecast(
         return _series(k)
 
     monkeypatch.setattr(invvel, "load", fake)
-    parser, args = _args(tmp_path, "--kind", kind, "--save", "pdf,png")
+    # an ideal hyperbola: the lag correction is right here (off by default)
+    parser, args = _args(
+        tmp_path, "--kind", kind, "--save", "pdf,png", "--lag-correction"
+    )
     assert invvel.run(args, parser, _Config()) == 0
     assert seen["kind"] == kind
     assert seen["end"] - seen["start"] == dt.timedelta(days=invvel.KINDS[kind][1])
@@ -98,8 +101,10 @@ def test_accelerating_creep_gives_a_usable_forecast(
     assert doc["direction"] == {
         "azimuth": AZ, "plunge": None, "source": "command line"
     }  # fmt: skip
+    assert doc["start_source"].startswith("rolling")
     latest = doc["latest"]
-    assert latest["valid"] is True and latest["flags"] == []
+    assert latest["valid"] is True
+    assert doc["state"] in ("forecast", "provisional", "reached")
     # failure on day 180 after T0 = 2026-11-28 12:00
     tof = np.datetime64(latest["tof_mean"])
     truth = T0 + np.timedelta64(180, "D")
@@ -113,7 +118,7 @@ def test_accelerating_creep_gives_a_usable_forecast(
     for suffix in (".pdf", ".png"):
         assert stem.with_suffix(suffix).stat().st_size > 5000
     out = capsys.readouterr().out
-    assert "failure forecast" in out and "velocity [mm/day]" in out
+    assert "d ago)" in out and "forecast" in out and "velocity [mm/day]" in out
 
 
 def test_velocity_step_is_not_a_forecast(
@@ -127,7 +132,7 @@ def test_velocity_step_is_not_a_forecast(
     doc = json.loads((tmp_path / "SVIN_SKFC-invvel-daily.json").read_text())
     assert doc["latest"]["valid"] is False and doc["latest"]["flags"]
     assert all(row["flags"] for row in doc["history"])
-    assert "failure forecast" not in capsys.readouterr().out
+    assert "forecast 20" not in capsys.readouterr().out
 
 
 def test_steady_creep_says_no_onset(
@@ -186,3 +191,59 @@ def test_the_plot_tree_and_mnt_data_are_refused(tmp_path: Path) -> None:
         invvel.out_dir("/mnt_data/somewhere", _Config())
     assert invvel.out_dir(str(tmp_path / "trial"), WithTree()).is_dir()
     assert not (tmp_path / "plots").exists()
+
+
+def test_no_forecast_leaves_out_every_failure_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    monkeypatch.setattr(invvel, "load", lambda *a, **k: _series("daily"))
+    parser, args = _args(tmp_path, "--no-forecast", "--save", "png")
+    assert invvel.run(args, parser, _Config()) == 0
+    text = (tmp_path / "SVIN_SKFC-invvel-daily.json").read_text()
+    doc = json.loads(text)
+    assert doc["forecast_shown"] is False and doc["onset_age_days"] > 0
+    for key in ("tof_mean", "window_low", "ttf_mean", '"tof"', "tof_time"):
+        assert key not in text
+    assert "(not shown)" in doc["status"] or doc["state"] in ("far", "not_usable")
+    assert "forecast 20" not in capsys.readouterr().out
+
+
+def test_the_start_is_pinned_in_station_areas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "station_areas.yaml").write_text(
+        "skridur_areas:\n"
+        "  svinafellsheidi:\n"
+        "    cdn: svinafellsheidi\n"
+        "    stations: [SVIN, SKFC]\n"
+        "    invvel:\n"
+        "      start: {SVIN-SKFC: 2026-06-01}\n"
+    )
+
+    class WithConfig(_Config):
+        config_path = str(tmp_path)
+
+    pinned = invvel.pinned_starts(WithConfig(), "svinafellsheidi")
+    assert pinned == {"SVIN-SKFC": dt.datetime(2026, 6, 1)}
+    seen: dict[str, Any] = {}
+
+    def fake(pair, k, start, end, config, frame=None):
+        seen["start"] = start
+        return _series(k)
+
+    monkeypatch.setattr(invvel, "load", fake)
+    parser, args = _args(tmp_path / "out")
+    out = invvel.out_dir(args.out, WithConfig())
+    doc = invvel.run_pair("SVIN-SKFC", args, WithConfig(), {}, out, pinned)
+    assert seen["start"] == dt.datetime(2026, 6, 1)
+    assert doc["analysis_start"] == "2026-06-01T00:00:00"
+    assert doc["start_source"] == "station_areas.yaml invvel: start"
+
+
+def test_publish_allows_the_plot_tree(tmp_path: Path) -> None:
+    class WithTree(_Config):
+        def getPostProcessDir(self, option: str) -> Any:  # noqa: N802
+            return str(tmp_path / "plots")
+
+    where = tmp_path / "plots" / "locations" / "x"
+    assert invvel.out_dir(str(where), WithTree(), publish=True).is_dir()
