@@ -129,6 +129,84 @@ Planned: seismic panels (on ice) — the staged plan and BGÓ's
 decisions are in the design doc. Every step is gated by
 `bin/check_cli_variants.py` (byte-identical PNGs vs a `main` export).
 
+## Inverse velocity (`gpsplot invvel`, trial, 2026-11-12; review fixes 2026-12-13)
+
+A failure-time forecast for a creeping slope from the inverse of its
+velocity (Fukuzono 1985), in the prospective form of Leinauer et al. 2023
+(doi:10.1038/s43247-023-00909-z). The math is `gps_analysis.inverse_velocity`
+(its module docstring has the chain); `invvel.py` reads our data and writes
+the result. A trial: on yang it runs on the daily lane with `--no-forecast
+--publish` for the Vöktun page (state, onset and its age, the figure without
+failure times). Review of the method against the paper and the authors' R
+tool: `~/gps-data/curation/inverse-velocity/review-fable/REVIEW.md`.
+
+```
+gpsplot invvel SVIN-SKFC SVIE-SKFC --area svinafellsheidi
+gpsplot invvel SVIN-SKFC --kind rtk --area svinafellsheidi --save pdf,png
+```
+
+- Pair = rover − reference, the rover on the slide and the reference on
+  stable ground (SVIN-SVIE is two stations on the same slide: a
+  differential series, not a forecast input).
+- The displacement is the projection on the pair's `directions:` `motion`
+  azimuth of station_areas.yaml (`--area` picks the area; `--direction AZ`
+  overrides; `--plunge DEG` projects in 3-D).
+- `--kind` and its window set (`--preset` overrides):
+
+  | kind | data | mean over | regressions over |
+  |---|---|---|---|
+  | `daily` | 24 h cleaned plate series | 3 d | 2, 4, 6, 8, 10 d |
+  | `8h` | 8 h sessions (itrf2020 only) | 3 d | 2, 4, 6, 8, 10 d |
+  | `rtk` | hourly medians of fixed RTK | 1 d | 1, 2, 3, 5, 7 d |
+  | (`daily-long`) | | 5 d | 2, 4, 7, 10, 15 d |
+  | (`rtk-fast`) | only above ~10 mm/day | 6 h | 6, 12, 24, 36, 48 h |
+
+- **The analysis start is pinned** per pair in station_areas.yaml (the
+  onset rule's quantiles run over everything since it, so a rolling start
+  changes the onset from day to day); moving it is the paper's "trend
+  update", e.g. after a pulse that left a false onset:
+
+  ```yaml
+  svinafellsheidi:
+    invvel:
+      start: {SVIN-SKFC: 2026-06-01, SVIE-SKFC: 2026-06-01}   # or one date
+  ```
+
+  `-s` wins; with neither the start rolls (end − 180 d, rtk 45 d) and the
+  record says so (`analysis_start`, `start_source`).
+- Output, in `--out` (default `~/gps-data/curation/inverse-velocity/out`;
+  a directory inside `fig_dir` needs `--publish`, `/mnt_data` is refused):
+  `A_B-invvel-<kind>[-<preset>].json` and the figure (`--save pdf`, default;
+  `pdf,png`): displacement, velocity per window with the 1/3/5 mm/day
+  levels and a ±3σ noise band, 1/v with the fitted lines, time to failure
+  with the failure window.
+- **Read the record's `state` and `valid`.** `no_onset` until an onset of
+  acceleration is found (the R tool's rule: all four criteria on every
+  window for m + 1 rows). After it: `no_fit` (1/v not falling), `far`
+  (every window's forecast beyond 2 filter spans: a stale onset or a 1/v
+  that barely falls), `not_usable` (`rising` = the paper's false-onset
+  sign, `scattered`, `few_windows`), `reached` (`past`: the forecast time is
+  behind — the method's normal end state, the paper's forecasts are −1 ± 4 d
+  early; a velocity step gives it too, so read the velocity beside it),
+  `provisional` (`unconfirmed`: not yet held for one smoothing window) and
+  `forecast`. `valid` is false only for the blocking ones. The status line
+  always names the onset and its age.
+- Also blocking: `stalled` (fewer than K − 1 windows still accelerating —
+  a velocity step that has passed through the filters) and `expired`
+  (reached more than one filter span ago); half the windows beyond the
+  horizon is `far`.
+- `--no-forecast`: no failure time in the status, the JSON or the figure
+  (3 panels); the status is only "onset DATE (N d ago); still accelerating"
+  or "not accelerating now" (review second look: with the number hidden,
+  "forecast reached" alone would carry the alarm, and a pulse produces it). For any page until a failure time has been shown to be worth
+  showing; never publish an RTK forecast (4–7 mm hourly noise: no usable
+  rows in the review's tests).
+- The failure times are the paper's, uncorrected (`--lag-correction` takes
+  the filter lag out: right on an ideal hyperbola, 3–8 d early on the
+  published cases). `--onset YYYYMMDD` sets the onset by hand; the record
+  says so.
+- `--adhoc` is refused (it would write into the plot tree).
+
 ## Ad hoc figures (`--adhoc`, 2026-11-01)
 
 One-off figures for an area or event, kept out of the production tree
