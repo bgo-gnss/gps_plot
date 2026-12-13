@@ -390,9 +390,11 @@ def alarm_level(
     - an onset set by hand: grey (never an alarm; review 2026-12-13);
     - an automatic onset, still accelerating: yellow, also with no usable
       forecast;
-    - a usable forecast (no blocking flag): red when the mean life
-      expectancy is within ``red_days``, orange when the failure window's
-      early edge is within ``orange_days``, else yellow.
+    - a usable forecast (no blocking flag): red when the failure window's
+      early edge is within ``red_days`` (BGÓ 2026-12-13: on the mean, red
+      came on the failure day in the demo; the early edge held the truth),
+      orange when it is within ``orange_days``, yellow when the mean is
+      within ``yellow_days``, else yellow.
     """
     state = record.get("state")
     if state == "no_onset":
@@ -404,13 +406,42 @@ def alarm_level(
     if not record.get("valid"):
         return "yellow", "Hröðun hafin; engin nothæf spá"
     mean, low = record.get("ttf_mean"), record.get("ttf_low")
-    if mean is not None and mean <= edges["red_days"]:
-        return "red", f"Spáð hrun innan {mean:.1f} d"
+    if low is not None and low <= edges["red_days"]:
+        return "red", f"Hrunbil hefst innan {max(low, 0.0):.1f} d"
     if low is not None and low <= edges["orange_days"]:
         return "orange", f"Hrunbil hefst innan {max(low, 0.0):.1f} d"
     if mean is not None and mean <= edges["yellow_days"]:
         return "yellow", f"Spáð hrun innan {mean:.0f} d"
     return "yellow", "Hröðun hafin"
+
+
+def rtk_finding(rows: Sequence[Mapping[str, Any]]) -> tuple[bool, str | None]:
+    """``(rising, text)`` from the newest gated RTK speeds (the record's
+    ``rtk_speeds: latest``): ``rising`` when two windows or more are shown
+    and the shortest of them is faster than the longest (the speed rises
+    within the last two days); ``text`` names the fastest shown speed, None
+    when none is shown."""
+    shown = [r for r in rows if r.get("significant") and r.get("speed") is not None]
+    if not shown:
+        return False, None
+    shown.sort(key=lambda r: float(r["window_h"]))
+    rising = len(shown) >= 2 and float(shown[0]["speed"]) > float(shown[-1]["speed"])
+    top = max(shown, key=lambda r: float(r["speed"]))
+    what = f"{float(top['speed']):.0f} mm/d ({float(top['window_h']):g} klst)"
+    return rising, ("RTK: hraði eykst, " if rising else "RTK: ") + what
+
+
+def apply_rtk(light: dict[str, Any], rows: Sequence[Mapping[str, Any]]) -> None:
+    """The RTK speeds into a pair's light (BGÓ 2026-12-13): their finding
+    on the reason, and a rising speed lifts the light to yellow at least
+    (never higher: orange and red need a forecast from the daily data)."""
+    rising, text = rtk_finding(rows)
+    if text is None:
+        return
+    light["rtk"] = text
+    light["reason"] = f"{light['reason']}; {text}"
+    if rising and ALARM_LEVELS.index(light["level"]) < ALARM_LEVELS.index("yellow"):
+        light["level"] = "yellow"
 
 
 def build_record(
@@ -883,6 +914,8 @@ def run_pair(
                 "latest": rtk.latest(),
                 "significant_hours_24h": int(day.any(axis=1).sum()),
             }
+            if doc.get("alarm"):
+                apply_rtk(doc["alarm"], doc["rtk_speeds"]["latest"])
         except (OSError, ValueError) as exc:
             doc["rtk_speeds"] = {"error": str(exc)}
             rtk = None
