@@ -211,8 +211,11 @@ gpsplot invvel SVIN-SKFC --kind rtk --area svinafellsheidi --save pdf,png
   red_days: 3}`, dashed in the time-to-failure panel. Per pair
   (`alarm_level`): no onset or acceleration stopped = green; an onset by
   hand = grey; an automatic onset still accelerating = yellow; with a usable
-  forecast red when the mean ≤ `red_days`, orange when the failure window's
-  early edge ≤ `orange_days`. With `--area` the run also writes
+  forecast red when the failure window's early edge ≤ `red_days` (BGÓ
+  2026-12-13: on the mean, red came on the failure day in the demo),
+  orange when it is ≤ `orange_days`. With `--rtk-speeds` the RTK finding
+  joins the reason, and a rising RTK speed (two windows shown or more, the
+  shortest the fastest) lifts the light to yellow at least, never higher. With `--area` the run also writes
   `invvel-<kind>.status.json` (the highest pair level, each pair's reason)
   for aflogun's Vöktun light (`monitoring: invvel: status:`). Summary of the
   paper's criteria: `~/gps-data/curation/inverse-velocity/CRITERIA.md`.
