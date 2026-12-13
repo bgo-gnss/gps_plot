@@ -336,7 +336,7 @@ def status_line(record: Mapping[str, Any], *, forecast: bool = True) -> str:
         return f"{on}; forecast not usable ({', '.join(flags)})"
     when = str(record["tof_mean"])[:16].replace("T", " ")
     if state == "reached":
-        return f"{on}; forecast failure time reached ({when})"
+        return f"{on}; forecast time passed ({when})"
     label = "provisional forecast" if state == "provisional" else "forecast"
     return (
         f"{on}; {label} {when} (window {str(record['window_low'])[:10]} … "
@@ -366,6 +366,47 @@ def strip_forecast(record: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+#: alarm level names, lowest first (the Vöktun page's colours)
+ALARM_LEVELS = ("grey", "green", "yellow", "orange", "red")
+
+
+def alarm_level(
+    record: Mapping[str, Any], edges: Mapping[str, float], *, by_hand: bool = False
+) -> tuple[str, str]:
+    """The 1/v light of one pair: ``(level, reason)`` (Icelandic reason).
+
+    Leinauer et al. 2023, "Converging forecasts": alarm lines on the life
+    expectancy; they come from the lead time (BGÓ 2026-12-13, provisional:
+    ``yellow_days`` 14, ``orange_days`` 7, ``red_days`` 3, daily lane).
+
+    - no onset, or the acceleration stopped (``stalled``/``expired``, not
+      accelerating now): green;
+    - an onset set by hand: grey (never an alarm; review 2026-12-13);
+    - an automatic onset, still accelerating: yellow, also with no usable
+      forecast;
+    - a usable forecast (no blocking flag): red when the mean life
+      expectancy is within ``red_days``, orange when the failure window's
+      early edge is within ``orange_days``, else yellow.
+    """
+    state = record.get("state")
+    if state == "no_onset":
+        return "green", "Engin hröðun greind"
+    if by_hand:
+        return "grey", "Upphaf sett handvirkt: ekki viðvörun"
+    if state in ("stalled", "expired") or not record.get("accelerating"):
+        return "green", "Hröðun stöðvuð"
+    if not record.get("valid"):
+        return "yellow", "Hröðun hafin; engin nothæf spá"
+    mean, low = record.get("ttf_mean"), record.get("ttf_low")
+    if mean is not None and mean <= edges["red_days"]:
+        return "red", f"Spáð hrun innan {mean:.1f} d"
+    if low is not None and low <= edges["orange_days"]:
+        return "orange", f"Hrunbil hefst innan {max(low, 0.0):.1f} d"
+    if mean is not None and mean <= edges["yellow_days"]:
+        return "yellow", f"Spáð hrun innan {mean:.0f} d"
+    return "yellow", "Hröðun hafin"
+
+
 def build_record(
     pair: str,
     kind: str,
@@ -380,6 +421,7 @@ def build_record(
     start: str | None = None,
     start_source: str = "",
     forecast: bool = True,
+    alarm: Mapping[str, float] | None = None,
 ) -> dict[str, Any]:
     """The JSON document of one pair: the newest row, and the last rows short.
 
@@ -405,6 +447,10 @@ def build_record(
         rows.append(row if forecast else strip_forecast(row))
     age = onset_age(latest)
     status = status_line(latest, forecast=forecast)
+    light = None
+    if alarm:
+        lvl, why = alarm_level(latest, alarm, by_hand=onset_by_hand)
+        light = {"level": lvl, "reason": why, "edges": dict(alarm)}
     if not forecast:
         latest = strip_forecast(latest)
     return {
@@ -429,6 +475,7 @@ def build_record(
         "state": latest["state"],
         "onset_age_days": None if age is None else round(age, 2),
         "status": status,
+        "alarm": light,
         "latest": latest,
         "history": rows,
     }
@@ -557,6 +604,17 @@ def figure(result: Any, record: Mapping[str, Any], *, forecast: bool = True) -> 
         label="mean (usable)",
     )  # fmt: skip
     ax_t.axhline(0.0, color="C3", lw=0.8)
+    light = record.get("alarm") or {}
+    for key, colour in (("yellow_days", "#d4b000"), ("orange_days", "#e07000"),
+                        ("red_days", "#c00000")):  # fmt: skip
+        days = (light.get("edges") or {}).get(key)
+        if days is not None:
+            ax_t.axhline(float(days), color=colour, lw=1, ls="--")
+            ax_t.annotate(
+                f"{days:g} d", (1.0, float(days)), xycoords=("axes fraction", "data"),
+                xytext=(-3, 2), textcoords="offset points", ha="right",
+                fontsize=7, color=colour,
+            )  # fmt: skip
     horizon = float(result.horizon)
     ax_t.set_ylim(-0.25 * horizon, 1.1 * horizon)
     ax_t.set_ylabel("time to failure [days]")
@@ -612,12 +670,8 @@ def out_dir(value: str, config: Any, publish: bool = False) -> Path:
     return out
 
 
-def pinned_starts(config: Any, area: str | None) -> dict[str, dt.datetime]:
-    """``{PAIR: start}`` from station_areas.yaml ``<area>: invvel: start:``.
-
-    ``start`` is one date for every pair of the area or a ``{PAIR: date}``
-    mapping. Empty without an area or the block.
-    """
+def invvel_block(config: Any, area: str | None) -> Mapping[str, Any]:
+    """station_areas.yaml ``<area>: invvel:``; empty without an area/block."""
     from gps_plot import products
 
     if area is None:
@@ -632,13 +686,71 @@ def pinned_starts(config: Any, area: str | None) -> dict[str, dt.datetime]:
         for key, spec in areas.items():
             if not isinstance(spec, Mapping) or area not in (spec.get("cdn"), key):
                 continue
-            block = (spec.get("invvel") or {}).get("start")
-            if block is None:
-                continue
+            block = spec.get("invvel")
             if isinstance(block, Mapping):
-                return {str(k).upper(): _as_datetime(v) for k, v in block.items()}
-            return {"*": _as_datetime(block)}
+                return block
     return {}
+
+
+def pinned_starts(config: Any, area: str | None) -> dict[str, dt.datetime]:
+    """``{PAIR: start}`` from station_areas.yaml ``<area>: invvel: start:``.
+
+    ``start`` is one date for every pair of the area or a ``{PAIR: date}``
+    mapping. Empty without an area or the block.
+    """
+    block = invvel_block(config, area).get("start")
+    if block is None:
+        return {}
+    if isinstance(block, Mapping):
+        return {str(k).upper(): _as_datetime(v) for k, v in block.items()}
+    return {"*": _as_datetime(block)}
+
+
+ALARM_KEYS = ("yellow_days", "orange_days", "red_days")
+
+
+def alarm_edges(config: Any, area: str | None) -> dict[str, float] | None:
+    """station_areas.yaml ``<area>: invvel: alarm: {yellow_days, orange_days,
+    red_days}`` (decreasing life expectancies); None without it."""
+    block = invvel_block(config, area).get("alarm")
+    if block is None:
+        return None
+    if not isinstance(block, Mapping) or any(k not in block for k in ALARM_KEYS):
+        raise ValueError(f"invvel: alarm: needs {', '.join(ALARM_KEYS)}")
+    edges = {k: float(block[k]) for k in ALARM_KEYS}
+    if not edges["yellow_days"] > edges["orange_days"] > edges["red_days"] >= 0:
+        raise ValueError("invvel: alarm: yellow_days > orange_days > red_days")
+    return edges
+
+
+def area_status(
+    area: str, kind: str, docs: Sequence[Mapping[str, Any]],
+    failed: Mapping[str, str], edges: Mapping[str, float],
+) -> dict[str, Any]:  # fmt: skip
+    """The area's 1/v light (the Vöktun page): the highest pair level."""
+    pairs = []
+    for doc in docs:
+        light = doc.get("alarm") or {}
+        latest = doc["latest"]
+        pairs.append({
+            "pair": doc["pair"], "level": light.get("level", "grey"),
+            "reason": light.get("reason", ""), "status": doc["status"],
+            "time": latest.get("time"), "onset": latest.get("onset"),
+            "ttf_mean": latest.get("ttf_mean"), "ttf_low": latest.get("ttf_low"),
+            "figure": f"{Path(doc['files'][0]).stem}.png",
+        })  # fmt: skip
+    for pair, error in failed.items():
+        pairs.append({"pair": pair.upper(), "level": "grey", "reason": error})
+    level = max((p["level"] for p in pairs), key=ALARM_LEVELS.index, default="grey")
+    return {
+        "schema": 1,
+        "area": area,
+        "kind": kind,
+        "made": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "edges": dict(edges),
+        "level": level,
+        "pairs": pairs,
+    }
 
 
 def _as_datetime(value: Any) -> dt.datetime:
@@ -672,6 +784,7 @@ def run_pair(
     table: Mapping[str, Mapping[str, Any]],
     out: Path,
     pinned: Mapping[str, dt.datetime] | None = None,
+    alarm: Mapping[str, float] | None = None,
 ) -> dict[str, Any]:
     """Forecast one pair, write its JSON and figure(s); returns the document."""
     from gps_analysis.inverse_velocity import PRESETS, forecast_series
@@ -698,7 +811,7 @@ def run_pair(
         azimuth=azimuth, plunge=plunge, direction_source=source,
         area=args.area, onset_by_hand=args.onset is not None,
         start=start.strftime("%Y-%m-%dT%H:%M:%S"), start_source=start_source,
-        forecast=forecast,
+        forecast=forecast, alarm=alarm,
     )  # fmt: skip
     doc["preset"] = windows.name
     stem = f"{pair.upper().replace('-', '_')}-invvel-{args.kind}"
@@ -727,16 +840,21 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser, config: Any) 
             else area_directions(config, args.area)
         )
         pinned = pinned_starts(config, args.area)
+        alarm = alarm_edges(config, args.area)
     except ValueError as exc:
         parser.error(str(exc))
     status = 0
+    docs: list[dict[str, Any]] = []
+    failed: dict[str, str] = {}
     for pair in args.Series:
         try:
-            doc = run_pair(pair, args, config, table, out, pinned)
+            doc = run_pair(pair, args, config, table, out, pinned, alarm)
         except Exception as exc:  # one pair failing must not stop the others
             print(f"{pair}: {exc}", file=sys.stderr)
+            failed[pair] = str(exc)
             status = 1
             continue
+        docs.append(doc)
         latest = doc["latest"]
         speeds = ", ".join(
             f"{w['days']:g} d: {w['velocity']:.2f}"
@@ -750,6 +868,13 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser, config: Any) 
         )
         for name in doc["files"]:
             print(f"  {name}")
+        if doc.get("alarm"):
+            print(f"  light: {doc['alarm']['level']} ({doc['alarm']['reason']})")
+    if alarm and args.area and getattr(args, "along", "motion") == "motion":
+        summary = area_status(args.area, args.kind, docs, failed, alarm)
+        path = out / f"invvel-{args.kind}.status.json"
+        path.write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+        print(f"{args.area}: light {summary['level']}  {path}")
     return status
 
 

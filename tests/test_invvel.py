@@ -247,3 +247,66 @@ def test_publish_allows_the_plot_tree(tmp_path: Path) -> None:
 
     where = tmp_path / "plots" / "locations" / "x"
     assert invvel.out_dir(str(where), WithTree(), publish=True).is_dir()
+
+
+EDGES = {"yellow_days": 14.0, "orange_days": 7.0, "red_days": 3.0}
+
+
+@pytest.mark.parametrize(
+    ("row", "by_hand", "level"),
+    [
+        ({"state": "no_onset"}, False, "green"),
+        ({"state": "forecast", "accelerating": True, "valid": True,
+          "ttf_mean": 2.0, "ttf_low": 0.5}, True, "grey"),
+        ({"state": "stalled", "accelerating": False}, False, "green"),
+        ({"state": "far", "accelerating": True, "valid": False}, False, "yellow"),
+        ({"state": "forecast", "accelerating": True, "valid": True,
+          "ttf_mean": 20.0, "ttf_low": 12.0}, False, "yellow"),
+        ({"state": "forecast", "accelerating": True, "valid": True,
+          "ttf_mean": 9.0, "ttf_low": 6.0}, False, "orange"),
+        ({"state": "reached", "accelerating": True, "valid": True,
+          "ttf_mean": -0.5, "ttf_low": -2.0}, False, "red"),
+    ],
+)  # fmt: skip
+def test_alarm_level(row: dict[str, Any], by_hand: bool, level: str) -> None:
+    assert invvel.alarm_level(row, EDGES, by_hand=by_hand)[0] == level
+
+
+def test_alarm_edges_and_area_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "station_areas.yaml").write_text(
+        "skridur_areas:\n"
+        "  svinafellsheidi:\n"
+        "    cdn: svinafellsheidi\n"
+        "    stations: [SVIN, SKFC]\n"
+        "    invvel:\n"
+        "      alarm: {yellow_days: 14, orange_days: 7, red_days: 3}\n"
+    )
+
+    class WithConfig(_Config):
+        config_path = str(tmp_path)
+
+    assert invvel.alarm_edges(WithConfig(), "svinafellsheidi") == EDGES
+    assert invvel.alarm_edges(WithConfig(), "elsewhere") is None
+
+    def fake(pair, *a, **k):
+        if pair == "AAAA-BBBB":
+            raise ValueError("no data")
+        return _series("daily")
+
+    monkeypatch.setattr(invvel, "load", fake)
+    parser = invvel.build_parser()
+    args = parser.parse_args(
+        ["SVIN-SKFC", "AAAA-BBBB", "--direction", "292", "--area",
+         "svinafellsheidi", "--out", str(tmp_path / "out"), "--lag-correction"]
+    )  # fmt: skip
+    assert invvel.run(args, parser, WithConfig()) == 1
+    doc = json.loads((tmp_path / "out" / "SVIN_SKFC-invvel-daily.json").read_text())
+    assert doc["alarm"]["edges"] == EDGES
+    area = json.loads((tmp_path / "out" / "invvel-daily.status.json").read_text())
+    levels = {p["pair"]: p["level"] for p in area["pairs"]}
+    assert levels["AAAA-BBBB"] == "grey"
+    assert levels["SVIN-SKFC"] == doc["alarm"]["level"] != "grey"
+    assert area["level"] == doc["alarm"]["level"] and area["schema"] == 1
+    assert area["pairs"][0]["figure"] == "SVIN_SKFC-invvel-daily.png"

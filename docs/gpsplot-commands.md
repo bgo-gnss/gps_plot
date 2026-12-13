@@ -135,9 +135,9 @@ A failure-time forecast for a creeping slope from the inverse of its
 velocity (Fukuzono 1985), in the prospective form of Leinauer et al. 2023
 (doi:10.1038/s43247-023-00909-z). The math is `gps_analysis.inverse_velocity`
 (its module docstring has the chain); `invvel.py` reads our data and writes
-the result. A trial: on yang it runs on the daily lane with `--no-forecast
---publish` for the Vöktun page (state, onset and its age, the figure without
-failure times). Review of the method against the paper and the authors' R
+the result. A trial: on yang it runs on the daily lane with `--publish`
+(internal Vöktun page, failure times shown since BGÓ 2026-12-13; the RTK lane
+never). Review of the method against the paper and the authors' R
 tool: `~/gps-data/curation/inverse-velocity/review-fable/REVIEW.md`.
 
 ```
@@ -205,6 +205,17 @@ gpsplot invvel SVIN-SKFC --kind rtk --area svinafellsheidi --save pdf,png
   the filter lag out: right on an ideal hyperbola, 3–8 d early on the
   published cases). `--onset YYYYMMDD` sets the onset by hand; the record
   says so.
+- **The 1/v light** (BGÓ 2026-12-13, provisional): the paper's alarm lines
+  on the life expectancy ("Converging forecasts", p. 4–5), in
+  station_areas.yaml `<area>: invvel: alarm: {yellow_days: 14, orange_days: 7,
+  red_days: 3}`, dashed in the time-to-failure panel. Per pair
+  (`alarm_level`): no onset or acceleration stopped = green; an onset by
+  hand = grey; an automatic onset still accelerating = yellow; with a usable
+  forecast red when the mean ≤ `red_days`, orange when the failure window's
+  early edge ≤ `orange_days`. With `--area` the run also writes
+  `invvel-<kind>.status.json` (the highest pair level, each pair's reason)
+  for aflogun's Vöktun light (`monitoring: invvel: status:`). Summary of the
+  paper's criteria: `~/gps-data/curation/inverse-velocity/CRITERIA.md`.
 - `--adhoc` is refused (it would write into the plot tree).
 
 ## Ad hoc figures (`--adhoc`, 2026-11-01)
