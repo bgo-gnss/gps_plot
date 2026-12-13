@@ -360,7 +360,7 @@ def test_the_plot_time_line_turns_red_on_old_data() -> None:
     assert colours(newest + dt.timedelta(days=3)) == {"#d62728"}
 
 
-def test_the_time_stands_before_the_line_and_the_axis_ends_there() -> None:
+def test_the_time_stands_after_the_line_and_the_axis_ends_there() -> None:
     from matplotlib import dates as mdates
 
     from gps_analysis.inverse_velocity import PRESETS, forecast_series
@@ -380,4 +380,4 @@ def test_the_time_stands_before_the_line_and_the_axis_ends_there() -> None:
         stamp = [a for a in ax.texts if a.get_text().startswith(f"{now:%Y-%m-%d}")]
         assert stamp, "the time is written on every panel"
         box = stamp[0].get_window_extent().transformed(ax.transData.inverted())
-        assert box.x1 <= t_now  # left of the line
+        assert box.x0 >= t_now  # right of the line
