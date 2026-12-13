@@ -204,7 +204,7 @@ def test_no_forecast_leaves_out_every_failure_time(
     assert doc["forecast_shown"] is False and doc["onset_age_days"] > 0
     for key in ("tof_mean", "window_low", "ttf_mean", '"tof"', "tof_time"):
         assert key not in text
-    assert "(not shown)" in doc["status"] or doc["state"] in ("far", "not_usable")
+    assert "accelerating" in doc["status"] and "not shown" not in doc["status"]
     assert "forecast 20" not in capsys.readouterr().out
 
 

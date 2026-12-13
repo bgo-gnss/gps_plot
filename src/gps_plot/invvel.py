@@ -314,27 +314,26 @@ def status_line(record: Mapping[str, Any], *, forecast: bool = True) -> str:
 
     Always names the onset and its age once there is one (review
     2026-12-13, finding 2: a stale onset gives agreeing far forecasts).
-    With ``forecast`` False no failure time is given, only the state.
+    With ``forecast`` False only the onset, its age and whether the
+    velocity is still accelerating (second look, condition 1: with the
+    number hidden, "forecast reached" alone would carry the alarm, and a
+    pulse produces it).
     """
     state = record["state"]
     if state == "no_onset":
         return "no onset of acceleration"
     age = onset_age(record)
     on = f"onset {str(record['onset'])[:10]} ({age:.0f} d ago)"
+    if not forecast:
+        still = record.get("accelerating")
+        return f"{on}; " + ("still accelerating" if still else "not accelerating now")
     flags = [f for f in record["flags"] if f not in ("past", "unconfirmed")]
     if state == "no_fit":
         return f"{on}; 1/v not falling: no forecast"
     if state == "far":
         return f"{on}; forecasts beyond {record['horizon']:.0f} d: none shown"
-    if state == "not_usable":
+    if state in ("not_usable", "stalled", "expired"):
         return f"{on}; forecast not usable ({', '.join(flags)})"
-    if not forecast:
-        words = {
-            "reached": "forecast failure time reached",
-            "provisional": "provisional forecast",
-            "forecast": "forecast",
-        }
-        return f"{on}; {words[state]} (not shown)"
     when = str(record["tof_mean"])[:16].replace("T", " ")
     if state == "reached":
         return f"{on}; forecast failure time reached ({when})"

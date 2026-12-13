@@ -191,8 +191,14 @@ gpsplot invvel SVIN-SKFC --kind rtk --area svinafellsheidi --save pdf,png
   `provisional` (`unconfirmed`: not yet held for one smoothing window) and
   `forecast`. `valid` is false only for the blocking ones. The status line
   always names the onset and its age.
+- Also blocking: `stalled` (fewer than K − 1 windows still accelerating —
+  a velocity step that has passed through the filters) and `expired`
+  (reached more than one filter span ago); half the windows beyond the
+  horizon is `far`.
 - `--no-forecast`: no failure time in the status, the JSON or the figure
-  (3 panels). For any page until a failure time has been shown to be worth
+  (3 panels); the status is only "onset DATE (N d ago); still accelerating"
+  or "not accelerating now" (review second look: with the number hidden,
+  "forecast reached" alone would carry the alarm, and a pulse produces it). For any page until a failure time has been shown to be worth
   showing; never publish an RTK forecast (4–7 mm hourly noise: no usable
   rows in the review's tests).
 - The failure times are the paper's, uncorrected (`--lag-correction` takes
