@@ -152,6 +152,12 @@ def build_parser(
         "latest row or the figure (the Vöktun page, review 2026-12-13)",
     )  # fmt: skip
     parser.add_argument(
+        "--rtk-speeds", action="store_true",
+        help="daily kinds: add the hourly RTK speeds along the motion that "
+        "stand 3 sigma above their own noise (6-48 h windows, last 30 d; "
+        "gps_plot.invvel_rtk) to the velocity and 1/v panels",
+    )  # fmt: skip
+    parser.add_argument(
         "--publish", action="store_true",
         help="allow --out inside the plot tree (yang)",
     )  # fmt: skip
@@ -495,7 +501,40 @@ def _dates(days: Any) -> Any:
     return secs.astype("datetime64[s]").tolist()
 
 
-def figure(result: Any, record: Mapping[str, Any], *, forecast: bool = True) -> Any:
+#: the RTK speed markers per window (6, 12, 24, 48 h): short = light
+RTK_COLOURS = ("#fdae61", "#f46d43", "#d73027", "#a50026")
+
+
+def _rtk_overlay(ax_v: Any, ax_u: Any, rtk: Any) -> float:
+    """The gated RTK speeds (:class:`invvel_rtk.RtkSpeeds`) on the velocity
+    and 1/v panels; returns their largest value (0 without any)."""
+    when = rtk.times.to_pydatetime()
+    ok = rtk.shown
+    top = 0.0
+    for j, w in enumerate(rtk.windows_h):
+        if not ok[:, j].any():
+            continue
+        v = np.where(ok[:, j], rtk.speed[:, j], np.nan)
+        colour = RTK_COLOURS[min(j, len(RTK_COLOURS) - 1)]
+        ax_v.plot(when, v, "x", color=colour, ms=3, mew=0.8, label=f"{w:g} h")
+        ax_u.plot(when, 1.0 / v, "x", color=colour, ms=3, mew=0.8)
+        top = max(top, float(np.nanmax(v)))
+    if top > 0:
+        handles, names = ax_v.get_legend_handles_labels()
+        keep = [
+            (h, n) for h, n in zip(handles, names, strict=False) if n.endswith(" h")
+        ]
+        ax_v.add_artist(ax_v.legend(
+            [h for h, _ in keep], [n for _, n in keep], loc="upper right",
+            fontsize=7, title=f"RTK ≥ {rtk.k:g}σ", title_fontsize=7,
+        ))  # fmt: skip
+    return top
+
+
+def figure(
+    result: Any, record: Mapping[str, Any], *, forecast: bool = True,
+    rtk: Any = None,
+) -> Any:  # fmt: skip
     """The diagnostic figure: displacement, velocity, 1/v + fits, time to failure.
 
     Drawn on an Agg canvas (never a window). Returns the ``Figure``. With
@@ -551,13 +590,18 @@ def figure(result: Any, record: Mapping[str, Any], *, forecast: bool = True) -> 
         top = max(float(np.nanpercentile(finite, 99)) * 1.3, LEVELS[-1] * 1.2)
         ax_v.set_ylim(min(-noise, -1.0) if np.isfinite(noise) else -1.0, top)
     ax_v.set_ylabel("velocity [mm/day]")
-    ax_v.legend(
+    ax_v.add_artist(ax_v.legend(
         loc="upper left", fontsize=8, ncols=len(labels), title="regression over"
-    )
+    ))  # fmt: skip
 
     positive = np.where(result.inverse > 0, result.inverse, np.nan)
     for k, colour in enumerate(colours):
         ax_u.plot(t, positive[:, k], ".", color=colour, ms=3)
+    if rtk is not None:
+        biggest = _rtk_overlay(ax_v, ax_u, rtk)
+        low, high = ax_v.get_ylim()
+        if biggest * 1.1 > high:
+            ax_v.set_ylim(low, biggest * 1.1)
     newest = result.t.size - 1
     if forecast and result.onset is not None and newest >= 0:
         t_on = float(result.t[result.onset])
@@ -821,7 +865,29 @@ def run_pair(
         stem += "-slope"
     path = out / f"{stem}.json"
     path.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
-    fig = figure(result, doc, forecast=forecast)
+    rtk = None
+    if getattr(args, "rtk_speeds", False) and args.kind != "rtk":
+        from gps_plot import invvel_rtk
+
+        try:
+            rtk, quiet = invvel_rtk.pair_speeds(
+                pair, azimuth, end, config,
+                motion=(np.asarray(result.t, float),
+                        np.asarray(result.displacement, float)),
+            )  # fmt: skip
+            day = rtk.shown[-24:]
+            doc["rtk_speeds"] = {
+                "windows_h": list(rtk.windows_h),
+                "sigma_k": rtk.k,
+                "quiet_sigma": [round(q, 2) for q in quiet],
+                "latest": rtk.latest(),
+                "significant_hours_24h": int(day.any(axis=1).sum()),
+            }
+        except (OSError, ValueError) as exc:
+            doc["rtk_speeds"] = {"error": str(exc)}
+            rtk = None
+        path.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    fig = figure(result, doc, forecast=forecast, rtk=rtk)
     written = [str(path)]
     for fmt in (f.strip() for f in args.save.split(",") if f.strip()):
         name = out / f"{stem}.{fmt}"
