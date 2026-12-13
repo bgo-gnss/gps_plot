@@ -655,6 +655,10 @@ def figure(
             ax.axvline(_dates(result.t[result.onset]), color="C2", lw=1, ls="--")
         if result.declared is not None:
             ax.axvline(_dates(result.t[result.declared]), color="C2", lw=0.6, ls=":")
+    if result.t.size:
+        # the axis ends at the newest data; the plot-time line adds a little
+        # room (the fitted 1/v lines are cut there, not drawn on to zero)
+        axes[0].set_xlim(t[0], t[-1])
     if not forecast:
         _now_line(axes, result, now, rtk)
         time_axis(axes)
@@ -697,9 +701,6 @@ def figure(
     ax_t.set_ylabel("time to failure [days]")
     ax_t.legend(loc="upper left", fontsize=8)
 
-    if result.t.size:
-        # room to the right for the fitted lines to reach zero
-        ax_t.set_xlim(t[0], _dates(result.t[-1] + 0.15 * (result.t[-1] - result.t[0])))
     _now_line(axes, result, now, rtk)
     time_axis(axes)
     return fig
@@ -712,7 +713,8 @@ DAILY_CURRENT_FOR = dt.timedelta(hours=36)
 def _now_line(axes: Any, result: Any, now: dt.datetime | None, rtk: Any) -> None:
     """The plot-time line of the RTK figures (rtk_classic.now_line) on every
     panel: green while the newest daily solution is under
-    :data:`DAILY_CURRENT_FOR` old, red with its time once it is older."""
+    :data:`DAILY_CURRENT_FOR` old, red with its time once it is older. The
+    time is written just before the line."""
     from gps_plot import rtk_classic
 
     if now is None or not result.t.size:
@@ -723,7 +725,7 @@ def _now_line(axes: Any, result: Any, now: dt.datetime | None, rtk: Any) -> None
         last = max(last, rtk.times[-1].to_pydatetime())
     rtk_classic.now_line(
         list(axes), now=now, last=last, stale="síðast", fontsize=9,
-        current_for=DAILY_CURRENT_FOR,
+        current_for=DAILY_CURRENT_FOR, stamp_at="line",
     )  # fmt: skip
 
 

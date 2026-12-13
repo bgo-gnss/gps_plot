@@ -358,3 +358,26 @@ def test_the_plot_time_line_turns_red_on_old_data() -> None:
 
     assert colours(newest + dt.timedelta(hours=20)) == {"green"}
     assert colours(newest + dt.timedelta(days=3)) == {"#d62728"}
+
+
+def test_the_time_stands_before_the_line_and_the_axis_ends_there() -> None:
+    from matplotlib import dates as mdates
+
+    from gps_analysis.inverse_velocity import PRESETS, forecast_series
+
+    times, neu, sig = _series("daily", t_end=100.0)
+    result = forecast_series(times, neu, AZ, sigma=sig, kind=PRESETS["daily"])
+    doc = {"pair": "SVIN-SKFC", "kind": "daily", "status": "x",
+           "direction": {"azimuth": AZ, "plunge": None}}  # fmt: skip
+    newest = (times[-1].astype("datetime64[s]")).astype(dt.datetime)
+    now = newest + dt.timedelta(hours=10)
+    fig = invvel.figure(result, doc, forecast=True, now=now)
+    fig.canvas.draw()
+    t_now = float(mdates.date2num(now))
+    for ax in fig.axes:
+        left, right = ax.get_xlim()
+        assert t_now < right <= t_now + 0.02 * (t_now - left)
+        stamp = [a for a in ax.texts if a.get_text().startswith(f"{now:%Y-%m-%d}")]
+        assert stamp, "the time is written on every panel"
+        box = stamp[0].get_window_extent().transformed(ax.transData.inverted())
+        assert box.x1 <= t_now  # left of the line
