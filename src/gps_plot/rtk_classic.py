@@ -46,8 +46,10 @@ def now_line(
     stale: str = "last",
     fontsize: float = 18,
     current_for: dt.timedelta = CURRENT_FOR,
+    stamp_at: str = "edge",
 ) -> str:
-    """The plot-time line on each of ``axes``, with the time down the right edge.
+    """The plot-time line on each of ``axes``, with the time down the right edge
+    (``stamp_at="edge"``) or just before the line, on its left (``"line"``).
 
     Green while the stream is current, red (and ``stale`` + the last epoch
     written beside the time) once it stopped. The x-axis is widened a little
@@ -69,10 +71,17 @@ def now_line(
         span = max(right, t_now) - left
         ax.set_xlim(left, max(right, t_now + 0.015 * span))
         ax.axvline(x=now, color=color, zorder=2, linewidth=2)
-        ax.text(
-            1.01, 0.5, stamp, transform=ax.transAxes, rotation="vertical",
-            va="center", ha="left", color=color, fontsize=fontsize,
-        )  # fmt: skip
+        if stamp_at == "line":
+            ax.annotate(
+                stamp, (now, 0.5), xycoords=("data", "axes fraction"),
+                xytext=(-3, 0), textcoords="offset points", rotation="vertical",
+                va="center", ha="right", color=color, fontsize=fontsize,
+            )  # fmt: skip
+        else:
+            ax.text(
+                1.01, 0.5, stamp, transform=ax.transAxes, rotation="vertical",
+                va="center", ha="left", color=color, fontsize=fontsize,
+            )  # fmt: skip
     return color
 
 
