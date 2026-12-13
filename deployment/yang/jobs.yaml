@@ -19,6 +19,12 @@ jobs:
     outputs:
       - {path: /mnt/data/gpsops/plots/locations/skridurogflod/svinafellsheidi/graphs/rtk/SVIN_SVIE-polar-since20260927-frame-rate-daily.png, max_age: 30m}
       - {path: /mnt/data/gpsops/plots/locations/skridurogflod/svinafellsheidi/graphs/rtk/SVIN_SVIE-polar-since20260927-frame-rtk-rate-rtk.png, max_age: 30m}
+  gpsplot-invvel:
+    group: gps
+    what: Svínafellsheiði inverse-velocity onset watch (TRIAL), SVIN/SVIE-SKFC daily, state only, no failure times (hourly 08-18)
+    outputs:
+      - {path: /mnt/data/gpsops/plots/locations/skridurogflod/svinafellsheidi/graphs/invvel/SVIN_SKFC-invvel-daily.json, max_age: 30h}
+      - {path: /mnt/data/gpsops/plots/locations/skridurogflod/svinafellsheidi/graphs/invvel/SVIE_SKFC-invvel-daily.json, max_age: 30h}
   gpsplot-rtk-tie:
     group: gps
     what: SVIN, SVIE in the reference frame, RTK tied to daily solutions, 6 h-7 d, 90 d/1 yr, since 1 Aug (RTK 1 Nov) with the polar rate lines (every 10 min)

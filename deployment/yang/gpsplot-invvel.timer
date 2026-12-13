@@ -1,0 +1,10 @@
+[Unit]
+Description=gpsplot invvel (Svínafellsheiði) hourly 08-18, after the daily solutions arrive
+
+[Timer]
+OnCalendar=*-*-* 08..18:25
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
