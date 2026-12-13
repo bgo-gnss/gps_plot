@@ -494,6 +494,11 @@ def figure(result: Any, record: Mapping[str, Any], *, forecast: bool = True) -> 
     noise = 3.0 * float(result.velocity_sigma[-1])
     if np.isfinite(noise):
         ax_v.axhspan(-noise, noise, color="0.9", zorder=0)
+        ax_v.text(
+            0.005, 0.02, f"grey: ±3σ noise of the {labels[-1]} velocity",
+            transform=ax_v.transAxes, ha="left", va="bottom", fontsize=7,
+            color="0.35",
+        )  # fmt: skip
     finite = result.velocity[np.isfinite(result.velocity)]
     if finite.size:
         top = max(float(np.nanpercentile(finite, 99)) * 1.3, LEVELS[-1] * 1.2)
