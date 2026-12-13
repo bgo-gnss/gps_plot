@@ -523,13 +523,12 @@ def figure(result: Any, record: Mapping[str, Any], *, forecast: bool = True) -> 
     ax_u.set_ylabel("1 / velocity [day/mm]")
 
     for ax in axes:
-        ax.grid(True, lw=0.3, color="0.85")
         if result.onset is not None:
             ax.axvline(_dates(result.t[result.onset]), color="C2", lw=1, ls="--")
         if result.declared is not None:
             ax.axvline(_dates(result.t[result.declared]), color="C2", lw=0.6, ls=":")
     if not forecast:
-        fig.autofmt_xdate()
+        time_axis(axes)
         return fig
     ax_t = axes[3]
     from gps_analysis.inverse_velocity import BLOCKING_FLAGS
@@ -561,8 +560,33 @@ def figure(result: Any, record: Mapping[str, Any], *, forecast: bool = True) -> 
     if result.t.size:
         # room to the right for the fitted lines to reach zero
         ax_t.set_xlim(t[0], _dates(result.t[-1] + 0.15 * (result.t[-1] - result.t[0])))
-    fig.autofmt_xdate()
+    time_axis(axes)
     return fig
+
+
+def time_axis(axes: Any) -> None:
+    """The time axis of the standard ``gpsplot ts`` frames
+    (``timesmatplt.tsTickLabels``): day-of-month minor ticks, month/year
+    major labels under every panel, left aligned, dotted minor grid lines."""
+    from datetime import timedelta
+
+    from gps_plot.timesmatplt import tslabels
+
+    low, high = axes[-1].get_xlim()
+    period = timedelta(days=float(high - low))
+    for ax in axes:
+        xax = ax.get_xaxis()
+        tslabels(xax, period=period, locator="minor", formater="minor")  # type: ignore[no-untyped-call]
+        tslabels(xax, period=period, locator="major", formater="major")  # type: ignore[no-untyped-call]
+        xax.set_tick_params(
+            which="major", direction="inout", length=14, pad=10, labelbottom=True
+        )
+        xax.set_tick_params(which="minor", direction="in", length=4, labelbottom=True)
+        for tick in xax.get_major_ticks():
+            tick.label1.set_horizontalalignment("left")
+        ax.grid(True, which="minor", axis="x", color="0.3", ls=":", lw=0.6)
+        ax.grid(True, which="major", axis="x", color="0.75", ls="-", lw=0.8)
+        ax.grid(True, which="major", axis="y", lw=0.3, color="0.85")
 
 
 # --- run ---------------------------------------------------------------------------
