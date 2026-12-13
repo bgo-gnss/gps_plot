@@ -693,7 +693,7 @@ def figure(
             ax_t.axhline(float(days), color=colour, lw=1, ls="--")
             ax_t.annotate(
                 f"{days:g} d", (1.0, float(days)), xycoords=("axes fraction", "data"),
-                xytext=(-3, 2), textcoords="offset points", ha="right",
+                xytext=(3, 0), textcoords="offset points", ha="left", va="center",
                 fontsize=7, color=colour,
             )  # fmt: skip
     horizon = float(result.horizon)
