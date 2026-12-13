@@ -565,6 +565,7 @@ def _rtk_overlay(ax_v: Any, ax_u: Any, rtk: Any) -> float:
 def figure(
     result: Any, record: Mapping[str, Any], *, forecast: bool = True,
     rtk: Any = None,
+    now: dt.datetime | None = None,
 ) -> Any:  # fmt: skip
     """The diagnostic figure: displacement, velocity, 1/v + fits, time to failure.
 
@@ -655,6 +656,7 @@ def figure(
         if result.declared is not None:
             ax.axvline(_dates(result.t[result.declared]), color="C2", lw=0.6, ls=":")
     if not forecast:
+        _now_line(axes, result, now, rtk)
         time_axis(axes)
         return fig
     ax_t = axes[3]
@@ -698,8 +700,31 @@ def figure(
     if result.t.size:
         # room to the right for the fitted lines to reach zero
         ax_t.set_xlim(t[0], _dates(result.t[-1] + 0.15 * (result.t[-1] - result.t[0])))
+    _now_line(axes, result, now, rtk)
     time_axis(axes)
     return fig
+
+
+#: daily solutions count as current this long (aflogun's 1/v light: 36 h)
+DAILY_CURRENT_FOR = dt.timedelta(hours=36)
+
+
+def _now_line(axes: Any, result: Any, now: dt.datetime | None, rtk: Any) -> None:
+    """The plot-time line of the RTK figures (rtk_classic.now_line) on every
+    panel: green while the newest daily solution is under
+    :data:`DAILY_CURRENT_FOR` old, red with its time once it is older."""
+    from gps_plot import rtk_classic
+
+    if now is None or not result.t.size:
+        return
+    last = _dates(float(result.t[-1]))
+    if rtk is not None and len(rtk.times):
+        # the newest RTK hour is newer than any daily solution
+        last = max(last, rtk.times[-1].to_pydatetime())
+    rtk_classic.now_line(
+        list(axes), now=now, last=last, stale="síðast", fontsize=9,
+        current_for=DAILY_CURRENT_FOR,
+    )  # fmt: skip
 
 
 def time_axis(axes: Any) -> None:
@@ -920,7 +945,7 @@ def run_pair(
             doc["rtk_speeds"] = {"error": str(exc)}
             rtk = None
         path.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
-    fig = figure(result, doc, forecast=forecast, rtk=rtk)
+    fig = figure(result, doc, forecast=forecast, rtk=rtk, now=end)
     written = [str(path)]
     for fmt in (f.strip() for f in args.save.split(",") if f.strip()):
         name = out / f"{stem}.{fmt}"
