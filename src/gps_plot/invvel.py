@@ -691,9 +691,11 @@ def figure(
         days = (light.get("edges") or {}).get(key)
         if days is not None:
             ax_t.axhline(float(days), color=colour, lw=1, ls="--")
+            # just left of the plot-time line (the time stands right of it)
+            at, coords = (now, "data") if now is not None else (1.0, "axes fraction")
             ax_t.annotate(
-                f"{days:g} d", (1.0, float(days)), xycoords=("axes fraction", "data"),
-                xytext=(3, 0), textcoords="offset points", ha="left", va="center",
+                f"{days:g} d", (at, float(days)), xycoords=(coords, "data"),
+                xytext=(-4, 2), textcoords="offset points", ha="right",
                 fontsize=7, color=colour,
             )  # fmt: skip
     horizon = float(result.horizon)
@@ -714,7 +716,7 @@ def _now_line(axes: Any, result: Any, now: dt.datetime | None, rtk: Any) -> None
     """The plot-time line of the RTK figures (rtk_classic.now_line) on every
     panel: green while the newest daily solution is under
     :data:`DAILY_CURRENT_FOR` old, red with its time once it is older. The
-    time is written just before the line."""
+    time is written right of the line, outside the frame."""
     from gps_plot import rtk_classic
 
     if now is None or not result.t.size:
@@ -725,7 +727,7 @@ def _now_line(axes: Any, result: Any, now: dt.datetime | None, rtk: Any) -> None
         last = max(last, rtk.times[-1].to_pydatetime())
     rtk_classic.now_line(
         list(axes), now=now, last=last, stale="síðast", fontsize=9,
-        current_for=DAILY_CURRENT_FOR, stamp_at="line",
+        current_for=DAILY_CURRENT_FOR,
     )  # fmt: skip
 
 
