@@ -266,6 +266,8 @@ EDGES = {"yellow_days": 14.0, "orange_days": 7.0, "red_days": 3.0}
           "ttf_mean": 9.0, "ttf_low": 6.0}, False, "orange"),
         ({"state": "reached", "accelerating": True, "valid": True,
           "ttf_mean": -0.5, "ttf_low": -2.0}, False, "red"),
+        ({"state": "forecast", "accelerating": True, "valid": True,
+          "ttf_mean": 4.0, "ttf_low": 2.5}, False, "red"),
     ],
 )  # fmt: skip
 def test_alarm_level(row: dict[str, Any], by_hand: bool, level: str) -> None:
@@ -310,3 +312,27 @@ def test_alarm_edges_and_area_status(
     assert levels["SVIN-SKFC"] == doc["alarm"]["level"] != "grey"
     assert area["level"] == doc["alarm"]["level"] and area["schema"] == 1
     assert area["pairs"][0]["figure"] == "SVIN_SKFC-invvel-daily.png"
+
+
+def test_rtk_speeds_feed_the_light() -> None:
+    rows = [
+        {"window_h": 6.0, "speed": 120.0, "significant": True},
+        {"window_h": 12.0, "speed": 60.0, "significant": True},
+        {"window_h": 24.0, "speed": 3.0, "significant": False},
+        {"window_h": 48.0, "speed": 20.0, "significant": True},
+    ]
+    assert invvel.rtk_finding(rows) == (True, "RTK: hraði eykst, 120 mm/d (6 klst)")
+    light = {"level": "green", "reason": "Engin hröðun greind"}
+    invvel.apply_rtk(light, rows)
+    assert light["level"] == "yellow" and light["reason"].endswith("(6 klst)")
+    steady = [{"window_h": 48.0, "speed": 7.0, "significant": True}]
+    light = {"level": "green", "reason": "Engin hröðun greind"}
+    invvel.apply_rtk(light, steady)
+    assert light["level"] == "green" and light["rtk"] == "RTK: 7 mm/d (48 klst)"
+    light = {"level": "orange", "reason": "x"}
+    invvel.apply_rtk(light, rows)
+    assert light["level"] == "orange"
+    quiet = [{"window_h": 48.0, "speed": 1.0, "significant": False}]
+    light = {"level": "green", "reason": "Engin hröðun greind"}
+    invvel.apply_rtk(light, quiet)
+    assert light == {"level": "green", "reason": "Engin hröðun greind"}
