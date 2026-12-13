@@ -30,9 +30,11 @@ YLABELS = ("Norður", "Austur", "Upp")
 LOGO = "VI_Two_Line_Blue.png"
 
 
-def status_color(last: dt.datetime, now: dt.datetime) -> str:
+def status_color(
+    last: dt.datetime, now: dt.datetime, current_for: dt.timedelta = CURRENT_FOR
+) -> str:
     """Green while the newest epoch is recent, red once the stream stopped."""
-    return CURRENT_COLOR if now - last < CURRENT_FOR else STALE_COLOR
+    return CURRENT_COLOR if now - last < current_for else STALE_COLOR
 
 
 def now_line(
@@ -43,17 +45,19 @@ def now_line(
     start: dt.datetime | None = None,
     stale: str = "last",
     fontsize: float = 18,
+    current_for: dt.timedelta = CURRENT_FOR,
 ) -> str:
     """The plot-time line on each of ``axes``, with the time down the right edge.
 
     Green while the stream is current, red (and ``stale`` + the last epoch
     written beside the time) once it stopped. The x-axis is widened a little
     past ``now`` (from ``start``, else the current left limit), so the frame
-    does not hide the line. Returns the colour.
+    does not hide the line. ``current_for``: how old ``last`` may be and
+    still be current (daily solutions: a day and a half). Returns the colour.
     """
     from matplotlib import dates as mdates
 
-    color = status_color(last, now)
+    color = status_color(last, now, current_for)
     stamp = now.strftime("%Y-%m-%d %H:%M:%S")
     if color == STALE_COLOR:
         stamp += f"   ({stale} {last:%Y-%m-%d %H:%M})"

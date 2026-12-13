@@ -336,3 +336,25 @@ def test_rtk_speeds_feed_the_light() -> None:
     light = {"level": "green", "reason": "Engin hröðun greind"}
     invvel.apply_rtk(light, quiet)
     assert light == {"level": "green", "reason": "Engin hröðun greind"}
+
+
+def test_the_plot_time_line_turns_red_on_old_data() -> None:
+    from gps_analysis.inverse_velocity import PRESETS, forecast_series
+
+    times, neu, sig = _series("daily", t_end=100.0)
+    result = forecast_series(times, neu, AZ, sigma=sig, kind=PRESETS["daily"])
+    doc = {"pair": "SVIN-SKFC", "kind": "daily", "status": "x",
+           "direction": {"azimuth": AZ, "plunge": None}}  # fmt: skip
+    newest = (times[-1].astype("datetime64[s]")).astype(dt.datetime)
+
+    def colours(now: dt.datetime) -> set[str]:
+        fig = invvel.figure(result, doc, forecast=False, now=now)
+        return {
+            str(line.get_color())
+            for ax in fig.axes
+            for line in ax.get_lines()
+            if line.get_linewidth() == 2
+        }
+
+    assert colours(newest + dt.timedelta(hours=20)) == {"green"}
+    assert colours(newest + dt.timedelta(days=3)) == {"#d62728"}
