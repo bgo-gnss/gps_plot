@@ -216,6 +216,20 @@ gpsplot invvel SVIN-SKFC --kind rtk --area svinafellsheidi --save pdf,png
   `invvel-<kind>.status.json` (the highest pair level, each pair's reason)
   for aflogun's Vöktun light (`monitoring: invvel: status:`). Summary of the
   paper's criteria: `~/gps-data/curation/inverse-velocity/CRITERIA.md`.
+- **`--rtk-speeds`** (daily kinds, BGÓ 2026-12-13, `invvel_rtk.py`): the
+  hourly RTK speeds along the motion over 6/12/24/48 h windows (the RTK
+  rate rule's chain: sidereal-filtered 1-h medians of the fixed solutions),
+  last 30 d, as × in the velocity and 1/v panels. A speed is shown only when
+  it stands 3σ above zero, σ the window's own, calibrated on the same 30 d
+  less the daily solutions' motion (SVIN-SKFC: 6 h 32, 12 h 14, 24 h 5.4,
+  48 h 2.2 mm/d), held 3 of 4 hours, and (shorter windows) with the 48 h
+  window ≥ 2σ the same way. Onset, forecast and light stay on the daily
+  data; the RTK says between two daily solutions whether the speed still
+  rises. Test (`~/gps-data/curation/inverse-velocity/rtk-speeds.md`): real
+  SVIN-SKFC noise + synthetic run-ups — one false episode in 38 d (below
+  40 mm/d), the run-up seen 1–5 d before the daily lane at 10–100 mm/d, and
+  above ~50 mm/d (the last day) only by the RTK; the window speeds run
+  ~0.7–0.8 of the instantaneous one (a window's mean).
 - `--adhoc` is refused (it would write into the plot tree).
 
 ## Ad hoc figures (`--adhoc`, 2026-11-01)
