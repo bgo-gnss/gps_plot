@@ -189,22 +189,24 @@ def closure(a: pd.DataFrame, b: pd.DataFrame, c: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
-def common_motion(pairs: Sequence[pd.DataFrame], hours: float = 72) -> pd.DataFrame:
+def common_motion(
+    pairs: Sequence[pd.DataFrame], hours: float = 72, least: int = 2
+) -> pd.DataFrame:
     """The reference's apparent motion: the mean of the pairs' offsets [mm]
-    from their own trailing ``hours`` median, on the hours all have. A
-    shift at the reference moves every pair alike and mostly cancels in the
-    closure, so it needs its own series. Columns n, e, u, h."""
+    from their own trailing ``hours`` median, on the hours at least
+    ``least`` pairs have (a pair new to the network must not blank the
+    others' history). A shift at the reference moves every pair alike and
+    mostly cancels in the closure, so it needs its own series. Columns n,
+    e, u, h."""
     res = []
     for p in pairs:
         x = p[["n", "e", "u"]] * 1000.0
         res.append(x - x.rolling(f"{hours:g}h", min_periods=12).median())
     if not res:
         return pd.DataFrame(columns=["n", "e", "u", "h"])
-    idx = res[0].index
-    for r in res[1:]:
-        idx = idx.intersection(r.index)
-    m = sum(r.loc[idx] for r in res) / len(res)
-    assert isinstance(m, pd.DataFrame)
+    stacked = pd.concat(res, keys=range(len(res)))
+    g = stacked.groupby(level=1)
+    m = g.mean()[g.count()["n"] >= min(least, len(res))]
     m["h"] = np.hypot(m["n"], m["e"])
     return m
 

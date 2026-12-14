@@ -123,3 +123,10 @@ def test_parse_noaa_kp() -> None:
     ]
     kp = q.parse_noaa_kp(doc)
     assert list(kp["kp"]) == [2.67, 4.0] and kp["kind"].iloc[1] == "predicted"
+
+
+def test_common_motion_keeps_hours_a_new_pair_lacks() -> None:
+    a, b = _hours("2026-12-10", 96), _hours("2026-12-10", 96)
+    new = _hours("2026-12-13", 24)  # joined the network a day ago
+    cm = q.common_motion([a, b, new])
+    assert cm.index[0] < pd.Timestamp("2026-12-13")
