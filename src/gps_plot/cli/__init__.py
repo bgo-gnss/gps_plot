@@ -111,6 +111,11 @@ COMMANDS: tuple[Command, ...] = (
         "gps_plot.cli.invvel:run",
     ),
     Command(
+        "quality",
+        "RTK network quality, state + forecast, for the Vöktun page (draft)",
+        "gps_plot.cli.quality:run",
+    ),
+    Command(
         "map",
         "PyGMT maps: station, velocity (windowed fits), deformation, slip",
         "gps_plot.cli.map:run",
