@@ -21,6 +21,7 @@ pair's motion azimuth (``directions: motion``), and the σ with it.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -43,6 +44,14 @@ PERSIST = (3, 4)
 #: ... and, for the shorter windows, the longest window moves the same way
 #: CONFIRM_K σ or more (rtk_rate's confirm_sigma, BGÓ 2026-11-23)
 CONFIRM_K = 2.0
+#: a speed is the reference station's, not the pair's, when every other
+#: pair to the same reference has a speed along the same azimuth within
+#: SHARED_K σ of it and their mean stands SHARED_K σ above zero
+#: (polar_rtk.shared_rate; BGÓ 2026-12-14: all SKFC pairs 10–17 mm off
+#: 04–08 UTC 14 Dec, the short local pairs still)
+SHARED_K = 2.0
+#: a sibling pair needs this many hours to calibrate its σ on
+MIN_CAL_HOURS = 48
 
 
 @dataclass(frozen=True)
@@ -56,12 +65,19 @@ class RtkSpeeds:
     #: (n, W) its σ [mm/d]
     sigma: np.ndarray
     k: float
+    #: (n, W) the speed is the reference's (:func:`shared_mask`); None: not
+    #: checked
+    shared: np.ndarray | None = None
 
     @property
     def significant(self) -> np.ndarray:
-        """(n, W) the speed stands ``k`` σ above zero (moving downslope)."""
+        """(n, W) the speed stands ``k`` σ above zero (moving downslope),
+        and is not the reference's motion (:attr:`shared`)."""
         with np.errstate(invalid="ignore"):
-            return np.isfinite(self.speed) & (self.speed > self.k * self.sigma)
+            out = np.isfinite(self.speed) & (self.speed > self.k * self.sigma)
+        if self.shared is not None:
+            out &= ~self.shared
+        return out
 
     @property
     def shown(self) -> np.ndarray:
@@ -195,6 +211,31 @@ def calibrate(
     return out
 
 
+def shared_mask(
+    speeds: RtkSpeeds, others: Sequence[tuple[np.ndarray, np.ndarray]]
+) -> np.ndarray:
+    """(n, W) where the pair's speed is the reference's motion: there is
+    another pair to the same reference, each has a speed there (``others``:
+    ``(speed, sigma)``, (n, W) each, along the same azimuth) within
+    :data:`SHARED_K` σ of the pair's, and their mean stands
+    :data:`SHARED_K` σ above zero."""
+    shape = speeds.speed.shape
+    if not others:
+        return np.zeros(shape, dtype=bool)
+    out = np.ones(shape, dtype=bool)
+    total = np.zeros(shape)
+    var = np.zeros(shape)
+    with np.errstate(invalid="ignore"):
+        for v, sg in others:
+            out &= np.isfinite(v) & np.isfinite(sg)
+            out &= np.abs(speeds.speed - v) <= SHARED_K * np.hypot(speeds.sigma, sg)
+            total = total + np.nan_to_num(v)
+            var = var + np.nan_to_num(sg) ** 2
+        n = len(others)
+        out &= np.abs(total / n) > SHARED_K * np.sqrt(var) / n
+    return np.asarray(out & np.isfinite(speeds.speed), dtype=bool)
+
+
 #: RTK history read for the overlay [d]: the shown span, the look-back of
 #: the calibration and the sidereal filter's warm-up
 SHOW_DAYS = 30.0
@@ -240,4 +281,25 @@ def pair_speeds(
         pd.Timestamp(end).floor("1h") - pd.Timedelta(days=days),
         pd.Timestamp(end).floor("1h"), freq="1h",
     )  # fmt: skip
-    return gated_speeds(h, azimuth, ends, quiet_sigma=quiet), quiet
+    speeds = gated_speeds(h, azimuth, ends, quiet_sigma=quiet)
+    from gps_plot.polar_rtk import sibling_pairs
+
+    others = []
+    names = list_baselines(rtk_dir(common.config_dir(config, "rtk_dir")))
+    for other in sibling_pairs(pair, names):
+        try:
+            to, yo = read(other, start, end)
+        except (OSError, ValueError):
+            continue
+        if not np.size(to):
+            continue
+        ho = rtk_rate.hourly(to, yo)
+        steady_o = ho[ho.index >= ho.index[0] + pd.Timedelta(days=WARMUP_DAYS)]
+        if len(steady_o) < MIN_CAL_HOURS:  # a new pair: calibrate on what it has
+            steady_o = ho
+        if len(steady_o) < MIN_CAL_HOURS:
+            continue
+        got = gated_speeds(ho, azimuth, ends, quiet_sigma=calibrate(steady_o, azimuth))
+        others.append((got.speed, got.sigma))
+    shared = shared_mask(speeds, others) if others else None
+    return dataclasses.replace(speeds, shared=shared), quiet

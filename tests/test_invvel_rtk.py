@@ -66,3 +66,18 @@ def test_along_projects_on_the_azimuth() -> None:
     rates = np.array([[np.cos(np.radians(AZ)), np.sin(np.radians(AZ)), 5.0]])
     assert np.allclose(invvel_rtk.along(rates, AZ), [1.0])
     assert np.allclose(invvel_rtk.along(rates, AZ + 180.0), [-1.0])
+
+
+def test_a_speed_the_other_pairs_share_is_not_shown() -> None:
+    times = pd.date_range("2026-12-14", periods=3, freq="1h")
+    speed = np.array([[40.0], [40.0], [40.0]])
+    sigma = np.full((3, 1), 5.0)
+    sp = invvel_rtk.RtkSpeeds(times, (12.0,), speed, sigma, 3.0)
+    same = (np.array([[38.0], [1.0], [np.nan]]), np.full((3, 1), 5.0))
+    mask = invvel_rtk.shared_mask(sp, [same])
+    assert mask[:, 0].tolist() == [True, False, False]
+    import dataclasses
+
+    gated = dataclasses.replace(sp, shared=mask)
+    assert gated.significant[:, 0].tolist() == [False, True, True]
+    assert not invvel_rtk.shared_mask(sp, []).any()
