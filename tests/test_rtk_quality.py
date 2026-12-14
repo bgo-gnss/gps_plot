@@ -132,3 +132,11 @@ def test_common_motion_keeps_hours_a_new_pair_lacks() -> None:
     new = _hours("2026-12-13", 24)  # joined the network a day ago
     cm = q.common_motion([a, b, new])
     assert cm.index[0] < pd.Timestamp("2026-12-13")
+
+
+def test_one_pair_in_float_is_not_the_reference_moving() -> None:
+    a, b = _hours("2026-12-10", 96), _hours("2026-12-10", 96)
+    c = _hours("2026-12-10", 96)
+    c.loc[c.index[-1], ["n", "fix"]] = [0.14, 0.0]  # 140 mm off, unfixed
+    cm = q.common_motion([a, b, c])
+    assert cm["h"].iloc[-1] < 1e-6
