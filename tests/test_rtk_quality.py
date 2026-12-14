@@ -23,12 +23,12 @@ def _hours(
 
 
 def test_levels() -> None:
-    assert q.below(0.4, q.FIX_LONG) == "red"
-    assert q.below(0.6, q.FIX_LONG) == "yellow"
-    assert q.below(0.8, q.FIX_LONG) == "green"
-    assert q.above(12.0, q.CLOSURE_H) == "red"
+    assert q.below(0.2, q.FIX_LONG) == "red"
+    assert q.below(0.4, q.FIX_LONG) == "yellow"
+    assert q.below(0.6, q.FIX_LONG) == "green"
+    assert q.above(25.0, q.CLOSURE_H) == "red"
     assert q.above(None, q.CLOSURE_H) == "grey"
-    assert q.kp_level(4.0) == "red" and q.kp_level(3.33) == "yellow"
+    assert q.kp_level(5.0) == "red" and q.kp_level(4.33) == "yellow"
     assert q.worst(["grey", "green", "yellow"]) == "yellow"
     assert q.worst(["grey"]) == "grey"
 
@@ -85,13 +85,15 @@ def test_build_flags_the_long_pairs_not_the_short_one() -> None:
     setup = q.Setup(area="x", long_pairs=("A-REF", "B-REF"), short_pairs=("A-B",),
                     triangles=(("A-REF", "B-REF", "A-B"),), reference="REF")  # fmt: skip
     kp = pd.DataFrame(
-        {"kp": [2.0, 4.33], "kind": ["observed", "predicted"]},
+        {"kp": [2.0, 5.33], "kind": ["observed", "predicted"]},
         index=pd.to_datetime(["2026-12-14 03:00", "2026-12-14 09:00"]),
     )
     doc = q.build(setup, hours, {"kp": kp}, None, None, None, now, {}, days=1)
     by = {p["pair"]: p for p in doc["state"]["pairs"]}
     assert by["A-REF"]["level"] == "red" and by["A-B"]["level"] == "green"
     assert doc["state"]["level"] == "red"
+    assert doc["state"]["level_long"] == "red"
+    assert doc["state"]["level_short"] == "green"
     assert doc["forecast"]["level_24h"] == "red"
     assert doc["forecast"]["unreliable_24h"] == [0.58, 0.89]
     assert doc["kind"] == "quality" and doc["schema"] == 1

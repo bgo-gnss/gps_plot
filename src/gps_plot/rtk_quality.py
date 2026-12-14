@@ -45,21 +45,26 @@ import pandas as pd  # type: ignore[import-untyped]
 SCHEMA = 1
 KIND = "quality"
 
+# Levels (retuned 2026-12-14 on an hourly replay of 2 Nov – 14 Dec, docs/
+# quality.md "How often"): yellow at the edge where hours turn bad, red at
+# about twice that, so that yellow is not the normal state of a long pair.
 #: fix-share levels of a long pair (fraction fixed in the hour): red below
-#: the first, yellow below the second (docs/quality.md, closure table)
-FIX_LONG = (0.5, 0.7)
+#: the first, yellow below the second (closure table: < 0.5 → 79–96 % bad)
+FIX_LONG = (0.3, 0.5)
 #: triangle closure [mm] (horizontal, Up): yellow over the first, red over
-#: the second (autumn 2026: median 5 mm, bad > 10 mm horizontal / 20 mm Up)
-CLOSURE_H = (5.0, 10.0)
-CLOSURE_U = (10.0, 20.0)
-#: the reference's common motion [mm], off its own 72 h median (the median
-#: hour is ~9 mm horizontal, 14 mm Up: the two long pairs' float noise)
-COMMON_H = (15.0, 30.0)
-COMMON_U = (30.0, 60.0)
-#: Kp/Hp30: yellow from the first, red from the second
-KP_LEVELS = (3.0, 4.0)
-#: the oldest differential correction in an hour [s]: yellow, red
-AGE_MAX = (300.0, 1800.0)
+#: the second (autumn 2026: median 5 mm; "bad" = 10 mm horizontal / 20 mm Up)
+CLOSURE_H = (10.0, 20.0)
+CLOSURE_U = (20.0, 40.0)
+#: the reference's common motion [mm], off its own 72 h median (90th
+#: percentile ~41 mm horizontal: the long pairs' float noise)
+COMMON_H = (30.0, 60.0)
+COMMON_U = (60.0, 120.0)
+#: Kp/Hp30: yellow from the first, red from the second (the archive steps
+#: up at Kp 4; 2025–26 had max Kp ≥ 3 on 64 % of days, ≥ 4 on 36 %)
+KP_LEVELS = (4.0, 5.0)
+#: the oldest differential correction in an hour [s]: yellow, red (the
+#: short pair's 95th percentile is ~780 s: the base stream dropping)
+AGE_MAX = (600.0, 1800.0)
 #: the share of an hour's epochs received (1 Hz): yellow, red below
 EPOCHS = (0.9, 0.5)
 #: the share of a long pair's hours that were unreliable, by Kp: the 2018–
@@ -531,15 +536,18 @@ def build(
             row["calibrated"] = floor is not None
             if not d.empty and "voltage" in d:
                 v = d["voltage"].dropna()
-                # the last 4 days only: a battery swap must not read as a trend
-                v = v[v.index >= now_hour - pd.Timedelta(days=4)]
-                if len(v) >= 48:
-                    daily = v.resample("D").min().dropna()
-                    if len(daily) >= 3:
-                        x = (daily.index - daily.index[0]).days.to_numpy(float)
-                        row["voltage_trend_v_per_day"] = _f(
-                            np.polyfit(x, daily.to_numpy(), 1)[0], 3
-                        )
+                # the minima of the last 4 COMPLETE days (a partial day's
+                # minimum misses the night; a battery swap must not read
+                # as a trend)
+                today = now_hour.normalize()
+                v = v[(v.index >= today - pd.Timedelta(days=4)) & (v.index < today)]
+                daily = v.resample("D").agg(["min", "count"])
+                daily = daily.loc[daily["count"] >= 20, "min"]
+                if len(daily) >= 3:
+                    x = (daily.index - daily.index[0]).days.to_numpy(float)
+                    row["voltage_trend_v_per_day"] = _f(
+                        np.polyfit(x, daily.to_numpy(), 1)[0], 3
+                    )
                 series.setdefault("voltage", {})[sid] = _series(d["voltage"], span)
             st.append(row)
         state["stations"] = st
@@ -577,13 +585,16 @@ def build(
             near0 = ahead[(ahead["t"].between(-2, 2)) & (ahead.get("r", 0) > 0.2)]
             forecast["weather"]["wet_near_zero_hours"] = int(len(near0))
 
-    gnss = [p["level"] for p in pairs if p["class"] == "long"]
-    gnss += [p["level"] for p in pairs if p["class"] == "short" and p["level"] == "red"]
-    gnss += [t["level"] for t in tri]
+    # two headlines: the short local pairs (what the RTK light reads) and
+    # the long pairs to the reference (polar arrows, 1/v, the frame)
+    state["level_short"] = worst([p["level"] for p in pairs if p["class"] == "short"])
+    long_ = [p["level"] for p in pairs if p["class"] == "long"]
+    long_ += [t["level"] for t in tri]
     if "reference" in state:
-        gnss.append(state["reference"]["level"])
-    gnss.append(sw["level"])
-    state["level"] = worst(gnss)
+        long_.append(state["reference"]["level"])
+    long_.append(sw["level"])
+    state["level_long"] = worst(long_)
+    state["level"] = worst([state["level_short"], state["level_long"]])
     forecast["level"] = forecast.get("level_24h", "grey")
     return {
         "schema": SCHEMA,

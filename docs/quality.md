@@ -16,7 +16,7 @@ gpsplot quality --area svinafellsheidi \
   --long SVIN-SKFC,SVIE-SKFC,SVHC-SKFC --short SVIN-SVIE,SVIN-SVHC,SVIE-SVHC \
   --triangle SVIN-SKFC,SVIE-SKFC,SVIN-SVIE --reference SKFC \
   --stations SVIN,SVIE,SVHC,SKFC --weather-station 6499 --weather-name Skaftafell \
-  --out <area dir>/graphs/quality/svinafellsheidi.quality.json
+  --out <area dir>/graphs/quality/quality.json   # aflogun's default path
 ```
 
 ### Options
@@ -48,8 +48,10 @@ Past days' hourly aggregates are cached in `~/.cache/gps_plot/quality/<pair>/`.
 - **`stations`** — `gps_health`: minimum voltage, tracked satellites,
   receiver temperature and the voltage trend over 4 days.
 - **`weather`** — the nearest IMO station, hourly.
-- **`level`** — the worst of the GNSS-internal levels (the long pairs, a red
-  short pair, closure, reference, space). Voltage and weather are not counted.
+- **`level_short`** — the short local pairs: what the RTK light reads.
+- **`level_long`** — the long pairs, closure, reference and space: polar
+  arrows, 1/v and the frame.
+- **`level`** — the worse of the two. Voltage and weather are not counted.
 
 ### `forecast`
 
@@ -90,7 +92,8 @@ means over 10 mm horizontal or over 20 mm Up.
 | 0.5–0.7 | 311 | 18 % | 5 mm |
 | > 0.7 | 285 | ≤ 3 % | 1–2 mm |
 
-Hence `FIX_LONG = (0.5, 0.7)`: red below 0.5 and yellow below 0.7.
+Hence `FIX_LONG = (0.3, 0.5)`: yellow below 0.5 (where hours turn bad)
+and red below 0.3. See "How often" below.
 
 The rule holds for long pairs only. On the short SVIN-SVIE in 2018–2025,
 2601 hours fixed under 0.1, and only 1 % of them were bad. A low fix share
@@ -117,7 +120,8 @@ Hp30 ≤ 1 to 70 % at Hp30 > 5. The worst days of autumn 2026 (31 Oct, 7–8 Nov
 19 Nov) had Hp30 of 5–6.7.
 
 **So this is the ionosphere, on the long baselines only.** The short pair
-does not react. Hence `KP_LEVELS = (3, 4)` for the long pairs, and the
+does not react. Hence `KP_LEVELS = (4, 5)` for the long pairs (2025–26: daily max Kp ≥ 3 on
+64 % of days, ≥ 4 on 36 %, ≥ 5 on 15 %), and the
 `UNRELIABLE_BY_KP` table: archive / autumn 2026 as a range.
 
 ### 3. Weather is not a quality driver
@@ -138,6 +142,40 @@ From `gps_health` `block_power_status`:
   the time against 0.89.
 - **SVIE:** the minimum is drifting slowly downward, 12.85 V → 11.8 V
   (Apr → Dec).
+
+## How often (replay, 2 Nov – 14 Dec 2026, 1021 hours)
+
+`build()` was replayed hour by hour on SVIN-SKFC, SVIE-SKFC and SVIN-SVIE, with
+Hp30. The first thresholds (fix 0.5/0.7, closure 5/10 mm, Kp 3/4) made the
+state red 54 % of hours and green 17 %: useless as a signal. The thresholds
+were retuned so yellow sits at the edge where hours turn bad and red at
+about twice that:
+
+| level | green | yellow | red |
+|---|---|---|---|
+| state (worse of the two) | 44 % | 15 % | 40 % |
+| long pairs | 45 % | 15 % | 40 % |
+| short pairs | 77 % | 4 % | 19 % |
+| space weather | 97 % | 2 % | 0 % |
+
+**Against the closure-bad hours:**
+- a green long level was bad 1 % of the time;
+- yellow was bad 60 % of the time;
+- red was bad 87 % of the time;
+- 98 % of bad hours were yellow or red.
+
+The closure is both an input and the reference here, so part of this
+agreement is circular. Fix share alone gives the same picture (table 1).
+
+**Why red is still that common:**
+- **Long pairs:** red 40 % of the time is the autumn's real state. 38 % of
+  hours were bad, mostly at night under space weather.
+- **Short pairs:** red 19 % of the time is mostly missing hours, i.e.
+  outages (13.5 % of hours absent), and the base stream dropping (age over
+  1800 s in 5 % of hours).
+
+That is why the strip shows the short pairs, which feed the RTK light, apart
+from the long ones.
 
 ## Sources
 
