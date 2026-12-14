@@ -299,3 +299,50 @@ def test_sidereal_off_on_hourly_bins_takes_off_the_daily_multipath() -> None:
     assert raw is not None and got is not None
     assert abs(raw.north - 0.5) > 5.0  # the multipath biases the raw 24 h line
     assert got.north == pytest.approx(0.5, abs=1.0)
+
+
+def test_sibling_pairs_are_the_other_pairs_to_the_reference() -> None:
+    names = ["SVIE-SKFC", "SKFC-SVIN", "SVHC-SKFC", "SVIN-SVIE", "SVIE-SVHC"]
+    assert polar_rtk.sibling_pairs("SVIE-SKFC", names) == ["SVHC-SKFC", "SVIN-SKFC"]
+    assert polar_rtk.sibling_pairs("SVIN-SVIE", names) == ["SKFC-SVIE", "SVHC-SVIE"]
+
+
+def test_a_rate_every_sibling_shares_is_the_references() -> None:
+    """BGÓ 2026-12-14: the SKFC pairs all ~45 mm/d NW over 12 h."""
+    svie = _rate(43.0, -31.0, 15.0)
+    assert polar_rtk.shared_rate(
+        svie, [_rate(60.0, -40.0, 30.0), _rate(39.0, -29.0, 16.0)]
+    )
+    # the station's own motion: the other pairs still
+    assert not polar_rtk.shared_rate(svie, [_rate(1.0, 0.0, 3.0), _rate(0.0, 1.0, 3.0)])
+    # a sibling without a rate, or none at all: nothing is left out
+    assert not polar_rtk.shared_rate(svie, [_rate(39.0, -29.0, 16.0), None])
+    assert not polar_rtk.shared_rate(svie, [])
+    # one quiet sibling with a wide σ does not make it shared
+    assert not polar_rtk.shared_rate(svie, [_rate(5.0, 0.0, 40.0)])
+
+
+def test_without_reference_leaves_out_the_shared_window() -> None:
+    """A common 40 mm/d over the newest 12 h on the pair and its two
+    siblings: the 12 h rate is left out and none drawn."""
+    t = np.arange(0.0, 6.0, HOUR)
+    rng = np.random.default_rng(3)
+
+    def pair() -> np.ndarray:
+        y = rng.normal(0.0, 2.0, (3, t.size))
+        late = t > t.max() - 0.5
+        y[0, late] += 40.0 * (t[late] - (t.max() - 0.5))
+        return y
+
+    y = pair()
+    ov = polar_rtk.overlay(t, y, t[::24], y[:, ::24], days=3.0, window=(0.5, 3.0))
+    r12 = ov.rates[0]
+    assert r12 is not None and r12.significant
+    sib = {"SVIN-SKFC": (t, pair()), "SVHC-SKFC": (t, pair())}
+    out = polar_rtk.without_reference(ov, sib, lambda pair: None)
+    assert out.rates[0] is None and out.shared == (0.5,)
+    assert out.shared_with == ("SVIN-SKFC", "SVHC-SKFC")
+    assert "the reference's motion" in polar_rtk.note("SVIE", out)
+    # the siblings still: kept
+    still = {"SVIN-SKFC": (t, rng.normal(0.0, 2.0, (3, t.size)))}
+    assert polar_rtk.without_reference(ov, still, lambda pair: None).rates[0] is r12

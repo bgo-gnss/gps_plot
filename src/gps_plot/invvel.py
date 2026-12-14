@@ -942,6 +942,11 @@ def run_pair(
                 "quiet_sigma": [round(q, 2) for q in quiet],
                 "latest": rtk.latest(),
                 "significant_hours_24h": int(day.any(axis=1).sum()),
+                "reference_hours_24h": (
+                    int(rtk.shared[-24:].any(axis=1).sum())
+                    if rtk.shared is not None
+                    else None
+                ),
             }
             if doc.get("alarm"):
                 apply_rtk(doc["alarm"], doc["rtk_speeds"]["latest"])

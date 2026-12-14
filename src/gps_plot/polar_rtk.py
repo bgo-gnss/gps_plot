@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import functools
 import math
 import warnings
 from collections.abc import Sequence
@@ -124,6 +125,12 @@ RTK_SIGMA = 2.0
 #: above zero on its own (BGÓ 2026-11-13: a 6 h rate of 48.9 ± 24.5 mm/d,
 #: a half-hour weather excursion, passed the change test and set the scale)
 SHORT_SIGMA = 3.0
+#: a rate is the reference's, not the station's, when every other pair to
+#: the same reference station moves the same way over the same window
+#: (each above RTK_SIGMA, the differences within SHARED_SIGMA σ) — BGÓ
+#: 2026-12-14: all three SKFC pairs 10–17 mm off 04–08 UTC 14 Dec, the
+#: short local pairs still, and SVIE's 12 h rate drew 48 mm/d
+SHARED_SIGMA = 2.0
 #: the median intervals offered (``--rtk-interval``) and their length [days]
 INTERVALS = {"1h": 1.0 / 24.0, "10min": 1.0 / 144.0, "1min": 1.0 / 1440.0}
 #: the RTK path drawn through the bins: their running mean over this [days]
@@ -242,6 +249,10 @@ class RtkOverlay:
     since_change: Any = None
     since_sigma: Any = None
     since_end: Any = None
+    #: the windows left out as the reference's motion (:func:`shared_rate`)
+    #: and the pairs that shared it
+    shared: tuple[float, ...] = ()
+    shared_with: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -675,6 +686,93 @@ def read_rtk(
     return bins(t, y, r.count, INTERVALS[interval])
 
 
+def sibling_pairs(name: str, baselines: Sequence[str]) -> list[str]:
+    """The other RTK pairs to the reference end of ``A-B``: ``X-B`` for
+    every processed ``X-B`` or ``B-X`` with ``X`` not ``A``."""
+    a, b = name[:4], name[5:]
+    out = set()
+    for n in baselines:
+        x, y = n[:4], n[5:]
+        other = x if y == b else y if x == b else None
+        if other is not None and other != a:
+            out.add(f"{other}-{b}")
+    return sorted(out)
+
+
+def shared_rate(rate: RtkRate, others: Sequence[RtkRate | None]) -> bool:
+    """``rate`` is the reference's motion: there is another pair to the
+    same reference, every one of them has a rate over the window that
+    differs from ``rate`` by no more than :data:`SHARED_SIGMA` σ in north
+    and east, and their mean moves above :data:`RTK_SIGMA` σ (one quiet
+    sibling with a wide σ does not hide a station's own motion)."""
+    if not others or any(o is None for o in others):
+        return False
+    rest = [o for o in others if o is not None]
+    for o in rest:
+        for d, s1, s2 in (
+            (rate.north - o.north, rate.sigma_north, o.sigma_north),
+            (rate.east - o.east, rate.sigma_east, o.sigma_east),
+        ):
+            if abs(d) > SHARED_SIGMA * math.hypot(s1, s2):
+                return False
+    n = len(rest)
+    north = sum(o.north for o in rest) / n
+    east = sum(o.east for o in rest) / n
+    sn = math.sqrt(sum(o.sigma_north**2 for o in rest)) / n
+    se = math.sqrt(sum(o.sigma_east**2 for o in rest)) / n
+    speed = math.hypot(north, east)
+    un, ue = (north / speed, east / speed) if speed > 0 else (1.0, 0.0)
+    return speed > RTK_SIGMA * math.hypot(un * sn, ue * se)
+
+
+def without_reference(
+    ov: RtkOverlay,
+    siblings: dict[str, tuple[Any, Any]],
+    sibling_minutes: Any,
+) -> RtkOverlay:
+    """``ov`` with each significant window whose rate every sibling pair
+    shares (:func:`shared_rate`) left out. ``siblings``: each other pair
+    to the reference, ``(t, y)`` of its hourly bins less the sidereal
+    multipath; ``sibling_minutes(pair)``: its clean 1-minute ``(t, y)``
+    or None. A sibling whose newest bin is older than the pair's newest
+    hour has no rate, so nothing is left out."""
+    if not siblings or not ov.rates:
+        return ov
+    step = INTERVALS[ov.interval]
+    newest = float(np.max(ov.t))
+    rates = list(ov.rates)
+    shared: list[float] = []
+    for i, (w, r) in enumerate(zip(ov.windows, ov.rates, strict=True)):
+        if r is None or not r.significant:
+            continue
+        others: list[RtkRate | None] = []
+        for pair, (ts, ys) in siblings.items():
+            mins = sibling_minutes(pair) if w < MINUTE_BELOW else None
+            src, src_step = (
+                ((ts, ys), step) if w >= MINUTE_BELOW else (mins, INTERVALS["1min"])
+            )
+            if src is None:
+                others.append(None)
+                continue
+            keep = src[0] <= newest + 1e-9
+            if not np.any(keep) or float(np.max(src[0][keep])) < newest - step:
+                others.append(None)
+                continue
+            others.append(estimate_rate(src[0][keep], src[1][:, keep], window=w,
+                                        step=src_step))  # fmt: skip
+        if shared_rate(r, others):
+            rates[i] = None
+            shared.append(w)
+    if not shared:
+        return ov
+    rate = pick_rate(rates)
+    return dataclasses.replace(
+        ov, rates=tuple(rates), rate=rate,
+        window=rate.window if rate is not None else ov.windows[-1],
+        shared=tuple(shared), shared_with=tuple(siblings),
+    )  # fmt: skip
+
+
 def overlay(
     t: Any,
     y: Any,
@@ -833,6 +931,7 @@ def read_overlay(
         minutes = (tm, ym)
     ov = overlay(t, y, t_day, d_day, interval=interval, days=days, window=window,
                  after=after, minutes=minutes, since=since)  # fmt: skip
+    ov = _reference_check(ov, name, end, config, interval, back)
     if anchor is None:
         return ov
     rates = tuple(with_anchor_sigma(r, anchor) for r in ov.rates)
@@ -844,6 +943,43 @@ def read_overlay(
         window=rate.window if rate is not None else ov.windows[-1],
         since=with_anchor_sigma(ov.since, anchor),
     )
+
+
+def _reference_check(
+    ov: RtkOverlay, name: str, end: dt.datetime, config: Any, interval: str,
+    back: float,
+) -> RtkOverlay:  # fmt: skip
+    """:func:`without_reference` over the other pairs to ``name``'s
+    reference that can be read (none: ``ov`` as it is)."""
+    from geo_dataread.rtk_read import list_baselines, rtk_dir
+
+    from gps_plot.cli import common
+
+    if not any(r is not None and r.significant for r in ov.rates):
+        return ov
+    step = INTERVALS[interval]
+    names = list_baselines(rtk_dir(common.config_dir(config, "rtk_dir")))
+    siblings: dict[str, tuple[Any, Any]] = {}
+    for pair in sibling_pairs(name, names):
+        try:
+            ts, ys = read_rtk(
+                pair, end - dt.timedelta(days=back), end, config, interval
+            )
+        except (OSError, ValueError):
+            continue
+        if ts.size:
+            siblings[pair] = (ts, sidereal_off(ts, ys, step))
+
+    @functools.cache
+    def minutes(pair: str) -> Any:
+        back_min = CAL_DAYS + SIDEREAL_DAYS * SIDEREAL_S / 86400.0 + 1.5
+        try:
+            return clean_minutes(*read_rtk(pair, end - dt.timedelta(days=back_min),
+                                           end, config, "1min"))  # fmt: skip
+        except (OSError, ValueError):
+            return None
+
+    return without_reference(ov, siblings, minutes)
 
 
 def span_text(days: float) -> str:
@@ -904,6 +1040,10 @@ def note(name: str, ov: RtkOverlay) -> str:
     rates = [r for r in ov.rates if r is not None] or (
         [ov.rate] if ov.rate is not None else []
     )
+    if ov.shared:
+        text += (f"; left out as the reference's motion (shared by "
+                 f"{', '.join(ov.shared_with)}): "
+                 f"{', '.join(span_text(w) for w in ov.shared)}")  # fmt: skip
     if not rates:
         return text + "; rate: too few bins"
     if ov.rate is not None and ov.rate.significant:

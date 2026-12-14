@@ -233,6 +233,10 @@ gpsplot invvel SVIN-SKFC --kind rtk --area svinafellsheidi --save pdf,png
   40 mm/d), the run-up seen 1–5 d before the daily lane at 10–100 mm/d, and
   above ~50 mm/d (the last day) only by the RTK; the window speeds run
   ~0.7–0.8 of the instantaneous one (a window's mean).
+  A speed the other pairs to the same reference share (each within 2σ along
+  the azimuth, their mean above 2σ; `shared_mask`, BGÓ 2026-12-14) is the
+  reference's and is not shown; the record's `reference_hours_24h` counts
+  such hours.
 - `--adhoc` is refused (it would write into the plot tree).
 
 ## Ad hoc figures (`--adhoc`, 2026-11-01)

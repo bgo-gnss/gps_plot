@@ -244,6 +244,18 @@ arrow); `--rtk` adds per pair (BGÓ 2026-11-12):
   bins reach into its first and its last fifth (`EDGE_FRAC`, as the RTK
   rate rule's): after a gap, bins at one end passed the 50 % rule and
   their line was noise.
+  Since 2026-12-14 (BGÓ) a significant window is left out as the
+  reference station's motion when every other pair to the same reference
+  (`sibling_pairs`: SVIE-SKFC → SVIN-SKFC, SVHC-SKFC) has a rate over the
+  same window within 2σ of it in north and east and their mean moves above
+  2σ (`shared_rate`, `SHARED_SIGMA`); the log names the windows. Cause: all
+  three SKFC pairs 10–17 mm off at 04–08 UTC 14 Dec, the short local pairs
+  still, and SVIE's 12 h rate drew 48 mm/d. A low fixed share was no test:
+  the SKFC pairs are 55–75 % fixed on ordinary days. Over 4 weeks of hourly
+  replays the rule left out 1–2 significant windows per window length and
+  never SVIN-SKFC's own 72 h motion. Blind spot: if every station on the
+  slope moved the same way at the same speed, it would be taken for the
+  reference.
   Measured 2026-11-12 (hourly replays over 4 days, 8–12 Nov): the minute
   and 6 h windows never fired; 24 h on SVIN-SVIE 3 times (5 mm/d against
   ~2 on 8 Nov, the new movement); 12 h on SVIE-SKFC once (70 mm/d, noise:
