@@ -102,7 +102,7 @@ there is harmless.
 **A real shift at the reference mostly cancels in the closure.** On 14 Dec
 05–07 UTC the SKFC common motion was 10–18 mm while the closure was 3–11 mm.
 Hence the separate `reference` series: each long pair's offset from its own
-trailing 72 h median, averaged over the pairs.
+trailing 72 h median; per hour the median over the pairs at least 0.3 fixed (one pair in float is flagged on its own row, not as the reference moving: yang, 14 Dec 23:00, SVHC-SKFC 0 % fixed gave a 140 mm "common" mean).
 
 ### 2. Space weather
 

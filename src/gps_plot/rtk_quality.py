@@ -195,23 +195,31 @@ def closure(a: pd.DataFrame, b: pd.DataFrame, c: pd.DataFrame) -> pd.DataFrame:
 
 
 def common_motion(
-    pairs: Sequence[pd.DataFrame], hours: float = 72, least: int = 2
+    pairs: Sequence[pd.DataFrame],
+    hours: float = 72,
+    least: int = 2,
+    min_fix: float = FIX_LONG[0],
 ) -> pd.DataFrame:
-    """The reference's apparent motion: the mean of the pairs' offsets [mm]
-    from their own trailing ``hours`` median, on the hours at least
-    ``least`` pairs have (a pair new to the network must not blank the
-    others' history). A shift at the reference moves every pair alike and
-    mostly cancels in the closure, so it needs its own series. Columns n,
-    e, u, h."""
+    """The reference's apparent motion: per hour the MEDIAN of the pairs'
+    offsets [mm] from their own trailing ``hours`` median, over the pairs
+    at least ``min_fix`` fixed that hour, on the hours at least ``least``
+    such pairs have. One pair in float must not pass for the reference
+    moving (it is flagged on its own row), and a pair new to the network
+    must not blank the others' history. A shift at the reference moves every
+    pair alike and mostly cancels in the closure, so it needs its own
+    series. Columns n, e, u, h."""
     res = []
     for p in pairs:
         x = p[["n", "e", "u"]] * 1000.0
-        res.append(x - x.rolling(f"{hours:g}h", min_periods=12).median())
+        r = x - x.rolling(f"{hours:g}h", min_periods=12).median()
+        if "fix" in p:
+            r = r[p["fix"] >= min_fix]
+        res.append(r)
     if not res:
         return pd.DataFrame(columns=["n", "e", "u", "h"])
     stacked = pd.concat(res, keys=range(len(res)))
     g = stacked.groupby(level=1)
-    m = g.mean()[g.count()["n"] >= min(least, len(res))]
+    m = g.median()[g.count()["n"] >= min(least, len(res))]
     m["h"] = np.hypot(m["n"], m["e"])
     return m
 
