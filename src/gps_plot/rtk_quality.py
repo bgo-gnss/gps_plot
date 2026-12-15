@@ -347,6 +347,64 @@ def weather_forecast(host: str, station: int, model: int) -> pd.DataFrame:
     return q.pivot_table(index="time", columns="par", values="fval")
 
 
+# ---------------------------------------------------------- daily solutions
+
+#: the antenna's daily evidence (GAMIT autcln): the network-normalised
+#: azimuth mean over the station's own low level, shown on the page; the
+#: icing rule starts an episode above 2.0 and stays above 1.5
+#: (geo_dataread.autcln_stats.IcingParams)
+AZ_RATIO = (1.5, 2.0)
+#: a station's newest daily statistics older than this many days: yellow
+DAILY_STALE_DAYS = 3
+
+
+def _epoch_dates(epochs: Sequence[float]) -> set[dt.date]:
+    """Noon fractional-year epochs → their calendar days."""
+    out = set()
+    for e in epochs:
+        year = int(e)
+        n = 366 if pd.Timestamp(year=year, month=1, day=1).is_leap_year else 365
+        out.add(dt.date(year, 1, 1) + dt.timedelta(days=int((e - year) * n)))
+    return out
+
+
+def daily_antenna(
+    stations: Sequence[str], pos_dir: str | Path, days: int = 30
+) -> dict[str, dict[str, Any]]:
+    """Per station: the last ``days`` of GAMIT's autcln statistics (rms,
+    num, the az ratio) and the days the icing and snow-burial rules flag
+    (geo_dataread; the same days the plots mark). A station without a
+    harvest is left out."""
+    from geo_dataread import autcln_stats as ac
+    from geo_dataread.gps_views import resolve_icing_epochs, resolve_snow_epochs
+
+    network = ac.read_network_median(pos_dir)
+    out: dict[str, dict[str, Any]] = {}
+    for sta in stations:
+        try:
+            stats = ac.read_autcln_stats(sta, pos_dir)
+        except FileNotFoundError:
+            continue
+        az = stats["az_absmean"].astype(float)
+        if network is not None:
+            az = az / network.reindex(az.index)
+        p = ac.IcingParams()
+        base = az.rolling(p.window_days, center=True, min_periods=p.min_days).quantile(
+            p.quantile
+        )
+        ratio = az / base.fillna(az.quantile(p.quantile))
+        icing, _ = resolve_icing_epochs(sta, pos_dir)
+        snow, _ = resolve_snow_epochs(sta, pos_dir)
+        tail = stats.index[-days:] if len(stats) else stats.index
+        out[sta] = {
+            "stats": stats.loc[tail],
+            "ratio": ratio.loc[tail],
+            "icing": _epoch_dates(icing),
+            "snow": _epoch_dates(snow),
+        }
+    return out
+
+
 # ------------------------------------------------------------- the status
 
 
@@ -425,6 +483,57 @@ def pair_state(
     }
 
 
+def _daily_state(
+    daily: Mapping[str, Mapping[str, Any]], now_hour: pd.Timestamp
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The daily solutions' antenna state per station + their series."""
+    rows: list[dict[str, Any]] = []
+    dates: set[pd.Timestamp] = set()
+    for d in daily.values():
+        dates |= set(d["stats"].index)
+    axis = sorted(dates)
+    ser: dict[str, Any] = {"dates": [f"{t:%Y-%m-%d}" for t in axis],
+                           "az_ratio": {}, "rms": {}, "icing": {}, "snow": {}}  # fmt: skip
+    for sta, d in daily.items():
+        stats, ratio = d["stats"], d["ratio"]
+        if stats.empty:
+            rows.append({"station": sta, "level": "grey", "note": "engar daglausnir"})
+            continue
+        last = stats.index[-1]
+        day = last.date()
+        age = (now_hour.normalize() - last).days
+        icing, snow = day in d["icing"], day in d["snow"]
+        r = _f(ratio.iloc[-1])
+        # the ratio is shown, not levelled: alone it is over 1.5 on 13-17 %
+        # of SVIN/SVIE days; the validated icing rule decides (with its
+        # hysteresis and gap bridging), snow burial is the worse case
+        parts = {"day": "green"}
+        if icing:
+            parts["icing"] = "yellow"
+        if snow:
+            parts["snow"] = "red"
+        if age > DAILY_STALE_DAYS:
+            parts["age"] = "yellow"
+        note = ", ".join(
+            w for w, on in (("snjór á loftneti", snow), ("ísing grunuð", icing),
+                            (f"{age} daga gömul", age > DAILY_STALE_DAYS)) if on
+        )  # fmt: skip
+        rows.append({
+            "station": sta, "date": f"{day:%Y-%m-%d}", "age_days": int(age),
+            "rms_mm": _f(stats["rms"].iloc[-1], 1), "num": int(stats["num"].iloc[-1]),
+            "az_ratio": r, "icing": icing, "snow": snow,
+            "icing_days_30": sum(t.date() in d["icing"] for t in stats.index),
+            "snow_days_30": sum(t.date() in d["snow"] for t in stats.index),
+            "levels": parts, "level": worst(list(parts.values())), "note": note or None,
+        })  # fmt: skip
+        idx = pd.DatetimeIndex(axis)
+        ser["az_ratio"][sta] = [_f(v) for v in ratio.reindex(idx).to_numpy()]
+        ser["rms"][sta] = [_f(v, 1) for v in stats["rms"].reindex(idx).to_numpy()]
+        ser["icing"][sta] = [t.date() in d["icing"] for t in idx]
+        ser["snow"][sta] = [t.date() in d["snow"] for t in idx]
+    return rows, ser
+
+
 def build(
     setup: Setup,
     hours_by_pair: Mapping[str, pd.DataFrame],
@@ -435,6 +544,7 @@ def build(
     now: dt.datetime,
     errors: Mapping[str, str],
     days: float = 7.0,
+    antenna: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The status document (pure: the readers have already run)."""
     now_hour = pd.Timestamp(now).tz_localize(None).floor("h")
@@ -603,6 +713,9 @@ def build(
     long_.append(sw["level"])
     state["level_long"] = worst(long_)
     state["level"] = worst([state["level_short"], state["level_long"]])
+    if antenna:
+        state["daily"], series["daily"] = _daily_state(antenna, now_hour)
+        state["level_daily"] = worst([d["level"] for d in state["daily"]])
     forecast["level"] = forecast.get("level_24h", "grey")
     return {
         "schema": SCHEMA,
@@ -622,6 +735,7 @@ def build(
             "kp": KP_LEVELS,
             "age_max_s": AGE_MAX,
             "epochs": EPOCHS,
+            "az_ratio": AZ_RATIO,
         },  # fmt: skip
         "doc": "gps_plot docs/quality.md",
     }
@@ -647,7 +761,13 @@ def build_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     parser.add_argument("--triangle", action="append", default=[],
                         help="A,B,C with A − B − C = 0 (repeatable)")  # fmt: skip
     parser.add_argument("--reference", help="the reference station of the long pairs")
-    parser.add_argument("--stations", default="", help="receivers for gps_health")
+    parser.add_argument("--stations", default="",
+                        help="receivers for gps_health and the daily solutions "
+                             "(default: every end of the pairs)")  # fmt: skip
+    parser.add_argument("--pos-dir", help="the .pos directory with the autcln harvest "
+                        "(default: postprocess.cfg pos_dir)")  # fmt: skip
+    parser.add_argument("--no-daily", action="store_true",
+                        help="skip the daily solutions' antenna state")  # fmt: skip
     parser.add_argument("--weather-station", type=int, help="IMO station number")
     parser.add_argument("--weather-name", default="")
     parser.add_argument(
@@ -684,6 +804,12 @@ def _triangle(text: str) -> tuple[str, str, str]:
     return a, b, c
 
 
+def _config_pos_dir() -> str:
+    from gps_parser import ConfigParser
+
+    return str(ConfigParser().getPostProcessDir("pos_dir"))
+
+
 def run(args: argparse.Namespace) -> int:
     setup = Setup(
         area=args.area,
@@ -691,7 +817,12 @@ def run(args: argparse.Namespace) -> int:
         short_pairs=split(args.short),
         triangles=tuple(_triangle(t) for t in args.triangle),
         reference=args.reference,
-        stations=split(args.stations),
+        stations=split(args.stations)
+        or tuple(
+            dict.fromkeys(
+                x for p in (*split(args.long), *split(args.short)) for x in p.split("-")
+            )
+        ),  # fmt: skip
         weather_station=args.weather_station,
         weather_name=args.weather_name,
         forecast_model=args.forecast_model,
@@ -723,7 +854,14 @@ def run(args: argparse.Namespace) -> int:
                                        setup.forecast_model)  # fmt: skip
             except Exception as exc:
                 errors["weather"] = f"{type(exc).__name__}: {exc}"
-    doc = build(setup, hours, space, health, obs, fcs, now, errors, args.days)
+    daily = None
+    if not args.no_daily:
+        try:
+            pos_dir = args.pos_dir or _config_pos_dir()
+            daily = daily_antenna(setup.stations, pos_dir)
+        except Exception as exc:
+            errors["daily"] = f"{type(exc).__name__}: {exc}"
+    doc = build(setup, hours, space, health, obs, fcs, now, errors, args.days, daily)
     out = Path(args.out).expanduser()
     if str(out.resolve()).startswith("/mnt_data"):
         print(f"{out}: never write under /mnt_data", file=sys.stderr)
