@@ -73,6 +73,32 @@ Hourly over the last 7 days, for the sub-page's figures:
 - voltage;
 - weather.
 
+## Daily solutions: the antenna (`state.daily`, 2026-12-15)
+
+This covers the input to the 24 klst light and 1/v. It does not use the
+RTK. The data is GAMIT's autcln statistics from the harvest in `pos_dir`
+(`<STA>.autcln.24hr.csv`), daily and about a day late.
+
+- **Snow on the antenna** (snow-burial rule, geo_dataread `snow_burial`) is
+  **red**.
+- **Icing suspected** (icing rule, `autcln_stats.icing_days`: starts at 2.0,
+  stays above 1.5, bridges gaps) is **yellow**.
+- **Newest day more than 3 days old** is yellow.
+- **The az ratio** is shown but not levelled. This is the network-normalised
+  azimuth mean over the station's own 25 % low level. On its own it is over
+  1.5 on 13 % (SVIN) and 17 % (SVIE) of days, so only the rule, with its
+  hysteresis, decides.
+
+Days the rules flag over the whole record:
+- icing: SVIN 50 of 946, SVIE 148 of 1163, SKFC 44 of 2978;
+- snow: none.
+
+The headline is `level_daily`. It is apart from the RTK levels.
+
+**Hourly SNR** is not available. The IMO PolaRx5 RINEX has no S observables,
+and a network-wide `sbf2rin -s` is with the receivers work (2026-12-15).
+GAMIT's own counts (Good/Gap/BF) are not harvested yet.
+
 ## Calibration (2026-12-14)
 
 Hourly aggregates of the 1 Hz `.pos` files. Fix and float hours are
