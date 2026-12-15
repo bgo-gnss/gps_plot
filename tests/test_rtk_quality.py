@@ -140,3 +140,28 @@ def test_one_pair_in_float_is_not_the_reference_moving() -> None:
     c.loc[c.index[-1], ["n", "fix"]] = [0.14, 0.0]  # 140 mm off, unfixed
     cm = q.common_motion([a, b, c])
     assert cm["h"].iloc[-1] < 1e-6
+
+
+def test_daily_state_flags_icing_yellow_and_snow_red() -> None:
+    idx = pd.date_range("2026-12-10", periods=4, freq="D")
+    stats = pd.DataFrame({"rms": 10.0, "num": 25000}, index=idx)
+    ratio = pd.Series([1.2, 1.3, 2.4, 2.6], index=idx)
+    now = pd.Timestamp("2026-12-15 10:00")
+    base = {"stats": stats, "ratio": ratio, "icing": set(), "snow": set()}
+    last = idx[-1].date()
+    rows, ser = q._daily_state(
+        {"A": base, "B": base | {"icing": {last}}, "C": base | {"snow": {last}}}, now
+    )
+    by = {r["station"]: r for r in rows}
+    assert by["A"]["level"] == "green"  # a high ratio alone is shown, not levelled
+    assert by["B"]["level"] == "yellow" and by["B"]["note"] == "ísing grunuð"
+    assert by["C"]["level"] == "red" and by["C"]["note"] == "snjór á loftneti"
+    assert ser["dates"][-1] == "2026-12-13" and ser["icing"]["B"][-1] is True
+
+
+def test_old_daily_solutions_are_yellow() -> None:
+    idx = pd.date_range("2026-12-01", periods=3, freq="D")
+    d = {"stats": pd.DataFrame({"rms": 10.0, "num": 1}, index=idx),
+         "ratio": pd.Series(1.0, index=idx), "icing": set(), "snow": set()}  # fmt: skip
+    rows, _ = q._daily_state({"A": d}, pd.Timestamp("2026-12-15 10:00"))
+    assert rows[0]["level"] == "yellow" and rows[0]["age_days"] == 12
