@@ -184,7 +184,8 @@ def build_parser(
         default=None,
         metavar="YYYYMMDD|event",
         help="zero each series on its median before this date instead of on "
-        "its first epoch (event: the latest --events date in the window); "
+        "its first epoch (event: the latest --events date in the window; "
+        "none in the window: a warning and the usual zero); "
         "a series with fewer than 2 epochs before it stays as it is",
     )
     parser.add_argument(
@@ -488,12 +489,14 @@ def zero_before(
 
 
 def zero_date(value: str, events: Mapping[str, Any], fstart: float | None,
-              fend: float | None) -> float:  # fmt: skip
+              fend: float | None) -> float | None:  # fmt: skip
     """``--zero-before``: YYYYMMDD, or ``event`` = the latest ``--events``
-    date inside the plotted window; as a decimal year.
+    date inside the plotted window; as a decimal year. None when every event
+    is outside the window: a rolling window (90d) leaves the event behind,
+    and the figure must still be drawn, with its usual zero.
 
     Raises:
-        ValueError: not a date, or no event in the window.
+        ValueError: not a date, or ``event`` without any ``--events``.
     """
     import datetime as dt
 
@@ -509,13 +512,13 @@ def zero_date(value: str, events: Mapping[str, Any], fstart: float | None,
             return year(value)
         except ValueError as exc:
             raise ValueError(f"--zero-before {value!r}: YYYYMMDD or event") from exc
+    if not events:
+        raise ValueError("--zero-before event: no --events given")
     inside = [
         year(d) for d in events
         if (fstart is None or year(d) >= fstart) and (fend is None or year(d) <= fend)
     ]  # fmt: skip
-    if not inside:
-        raise ValueError("--zero-before event: no --events date in the window")
-    return max(inside)
+    return max(inside, default=None)
 
 
 def _main_title(specs: Sequence[str], n: int, label: str | None, ref: str) -> str:
@@ -821,9 +824,16 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser, config: Any) 
             t_cut = zero_date(args.zero_before, events, fstart, fend)
         except ValueError as exc:
             parser.error(str(exc))
-        got, left = zero_before(got, t_cut)
-        # zeroed before the date: no longer "zeroed at its start"
-        unfitted = [u and kept for u, kept in zip(unfitted, left, strict=True)]
+        if t_cut is None:
+            print(
+                "warning: --zero-before event: no --events date in the window, "
+                "the usual zero is kept",
+                file=sys.stderr,
+            )
+        else:
+            got, left = zero_before(got, t_cut)
+            # zeroed before the date: no longer "zeroed at its start"
+            unfitted = [u and kept for u, kept in zip(unfitted, left, strict=True)]
     labels = [
         f"{label} (zeroed at its start)" if late else label
         for label, late in zip(labels, unfitted, strict=True)

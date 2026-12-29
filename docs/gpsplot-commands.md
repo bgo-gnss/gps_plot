@@ -28,7 +28,7 @@ level and rate before the gap, `stack._from_history`; SVIN 2026, whose
 in-window rate was the landslide's), else along a robust line through its
 first data (MAD-clipped, `stack._rate_line`). `--zero-before YYYYMMDD|event`
 zeroes each stack series on its median before that date (`event`: the newest
-`--events` line in the window; at least 2 epochs) instead of on its first,
+`--events` line in the window, with none there a warning and the usual zero; at least 2 epochs) instead of on its first,
 noisy, epoch — the Svínafellsheiði stacks, BGÓ 2026-11-02. Baselines to one
 reference are titled `A, B -- REF baselines`. `ts`, `stack` and `rtk`
 carry the Veðurstofa logo top left of the North panel, `polar` in the band
