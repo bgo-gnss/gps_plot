@@ -427,10 +427,33 @@ def test_zero_date_takes_a_date_or_the_latest_event_in_the_window():
         2026.727, abs=0.003
     )
     assert stk.zero_date("20260101", {}, None, None) == pytest.approx(2026.0, abs=0.003)
-    with pytest.raises(ValueError, match="no --events date"):
-        stk.zero_date("event", {"20250101": []}, 2026.5, 2026.9)
+    with pytest.raises(ValueError, match="no --events given"):
+        stk.zero_date("event", {}, 2026.5, 2026.9)
     with pytest.raises(ValueError, match="YYYYMMDD or event"):
         stk.zero_date("2026-09-23", {}, None, None)
+
+
+def test_zero_date_is_none_when_the_window_has_left_the_event_behind():
+    events = {"20260927": ["saddlebrown"]}
+    assert stk.zero_date("event", events, 2026.73, 2026.98) == pytest.approx(
+        2026.738, abs=0.003
+    )
+    assert stk.zero_date("event", events, 2026.75, 2026.99) is None
+
+
+def test_run_draws_the_figure_when_the_event_is_before_the_window(
+    monkeypatch, tmp_path, capsys
+):
+    argv = ["A", "B", "-s", "20260601", "-e", "20260901", "--zero-before", "event"]
+
+    def fetch(spec, request, bl_opts=None):
+        return _ramp(spec, 2026.45, 60, 5.0)
+
+    old = [*argv, "--events", "20260101"]
+    assert _run(old, monkeypatch, fetch, tmp_path) == 0
+    assert "the usual zero is kept" in capsys.readouterr().err
+    with pytest.raises(SystemExit):  # no event at all is a mistake in the call
+        _run(argv, monkeypatch, fetch, tmp_path)
 
 
 def test_main_title_names_the_rovers_and_their_one_reference():
