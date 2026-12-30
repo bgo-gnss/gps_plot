@@ -14,6 +14,8 @@ matplotlib.use("Agg")  # before any pyplot import — headless CI/dev
 
 import datetime
 import shutil
+import sys
+import types
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -1035,3 +1037,18 @@ def test_provisional_last_point_keeps_a_green_outline():
 )
 def test_common_mode_only_for_okada_24h_series(ttype, pos_id, applies) -> None:
     assert tplt.common_mode_applies(ttype, pos_id) is applies
+
+
+@pytest.mark.parametrize("ttype", ["TOT", "08h", "JOIN"])
+def test_globk_series_are_named_itrf2008(ttype: str) -> None:
+    assert tplt.series_frame_label(ttype, None) == "ITRF2008"
+
+
+def test_pos_series_frame_comes_from_the_product(monkeypatch) -> None:
+    pos = types.ModuleType("geo_dataread.pos")
+    pos.POS_PRODUCTS = {"p14": ("ITRF2014", "")}
+    pos.pos_product = lambda pos_id: pos_id or "p14"
+    monkeypatch.setitem(sys.modules, "geo_dataread", types.ModuleType("geo_dataread"))
+    monkeypatch.setitem(sys.modules, "geo_dataread.pos", pos)
+    assert tplt.series_frame_label("POS", None) == "ITRF2014"
+    assert tplt.series_frame_label("POS", "other") == ""
