@@ -266,6 +266,19 @@ def wrap_ref_frame(text: str, limit: int = REF_WRAP_CHARS) -> str:
     return text[:cut].rstrip() + "\n" + text[cut:].lstrip()
 
 
+def series_frame_label(ttype: str, pos_id: str | None) -> str:
+    """The reference frame a series is in, for the title; "" when unknown.
+
+    The GLOBK files (every ``ttype`` but ``"POS"``) are okada's ITRF2008
+    solution. Unnamed, their plate plot reads like the ITRF2014 one.
+    """
+    if ttype != "POS":
+        return "ITRF2008"
+    from geo_dataread.pos import POS_PRODUCTS, pos_product
+
+    return str(POS_PRODUCTS.get(pos_product(pos_id), ("", ""))[0])
+
+
 def make_title(
     sta: str,
     lastData: datetime.datetime,
@@ -1365,13 +1378,11 @@ def plotTime(
             from geo_dataread.pos import POS_PRODUCTS, pos_product
 
             refTitle = POS_PRODUCTS.get(pos_product(pos_id), (refTitle, ""))[0]
-    if tType == "POS" and ref != "itrf2008" and split_baseline(sta) is None:
+    if ref != "itrf2008" and split_baseline(sta) is None:
         # name the series' frame: plate-removed or detrended in which ITRF
         # (not for a baseline: both ends are in the same solution, so the
         # frame cancels -- BGÓ 2026-10-23)
-        from geo_dataread.pos import POS_PRODUCTS, pos_product
-
-        _label = POS_PRODUCTS.get(pos_product(pos_id), ("", ""))[0]
+        _label = series_frame_label(tType, pos_id)
         if _label:
             refTitle = f"{refTitle}, {_label}"
     if view == "detrended" and ref != "detrend":
